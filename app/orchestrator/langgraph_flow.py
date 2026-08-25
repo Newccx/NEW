@@ -205,10 +205,19 @@ async def capability_permission_node(state: AgentState) -> dict:
 async def _unimplemented_capability_node(state: AgentState, message: str) -> dict:
     """尚未注册真实处理器的能力一律安全返回，不得回退到通用 SQL。"""
     request = _capability_request(state)
-    result = CapabilityResult(status="need_input", capability=request.capability if request else "need_input",
-        message=message, data={"missing_fields": request.missing_fields if request else []},
-        trace_id=state.get("trace_id"))
+    result = _unimplemented_capability_result(request, state.get("trace_id"), message)
     return {"result": result.model_dump(), "agent_name": "capability_router"}
+
+
+def _unimplemented_capability_result(
+    request: CapabilityRequest | None, trace_id: str | None, message: str,
+) -> CapabilityResult:
+    """为未接入处理器或缺参的能力构造统一的安全结果。"""
+    return CapabilityResult(
+        status="need_input", capability=request.capability if request else "need_input",
+        message=message, data={"missing_fields": request.missing_fields if request else []},
+        trace_id=trace_id,
+    )
 
 
 async def order_workflow_node(state: AgentState) -> dict:
@@ -224,6 +233,64 @@ async def business_trip_node(state: AgentState) -> dict:
 async def unavailable_capability_node(state: AgentState) -> dict:
     """第一期尚未接入处理器的白名单能力的统一安全占位。"""
     return await _unimplemented_capability_node(state, "该业务能力暂未接入，请补充需求或稍后再试")
+
+
+async def _dispatch_validated_capability(
+    state: AgentState, request: CapabilityRequest,
+) -> CapabilityResult:
+    """仅按注册表分发已校验能力；不会重新理解用户输入或创建 SQL 能力。"""
+    if request.missing_fields:
+        return _unimplemented_capability_result(request, state.get("trace_id"), "请补充必要的业务信息后再试")
+
+    definition = registry.get(request.capability)
+    if definition is None:
+        return _unimplemented_capability_result(request, state.get("trace_id"), "该业务能力未登记，请补充需求后再试")
+
+    if definition.handler == "order_workflow":
+        return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程查询能力暂未接入，请稍后再试")
+    if definition.handler == "business_trip":
+        return _unimplemented_capability_result(request, state.get("trace_id"), "内部差旅申请能力暂未接入，请稍后再试")
+
+    # 通用数据与知识能力保留既有安全 Agent；其余登记能力待对应任务接入处理器。
+    child_state = dict(state)
+    child_state["capability_request"] = request.model_dump()
+    if definition.handler == "database":
+        child_state["user_input"] = request.entities["question"]
+        node_result = await data_node(child_state)
+    elif definition.handler == "knowledge":
+        child_state["user_input"] = request.entities["question"]
+        node_result = await knowledge_node(child_state)
+    else:
+        return _unimplemented_capability_result(request, state.get("trace_id"), "该业务能力暂未接入，请补充需求或稍后再试")
+
+    raw_result = node_result.get("result") or {}
+    status = raw_result.get("status")
+    if status not in {"ok", "need_input", "waiting_confirm", "denied", "not_found", "error"}:
+        status = "error"
+    raw_data = raw_result.get("data")
+    return CapabilityResult(
+        status=status, capability=request.capability,
+        message=raw_result.get("message") or "业务能力执行未返回结果",
+        data=raw_data if isinstance(raw_data, dict) else {"result": raw_data},
+        trace_id=state.get("trace_id"),
+    )
+
+
+async def plan_capabilities_node(state: AgentState) -> dict:
+    """执行协议内的多能力请求，禁止调用 LLM 重新生成旧计划。"""
+    request = _capability_request(state)
+    capabilities = request.capabilities if request is not None else []
+    results = [
+        (await _dispatch_validated_capability(state, capability)).model_dump()
+        for capability in capabilities
+    ]
+    status = "ok" if results and all(item["status"] == "ok" for item in results) else "need_input"
+    result = CapabilityResult(
+        status=status, capability=request.capability if request else "need_input",
+        message="已完成全部业务能力" if status == "ok" else "部分业务能力需要补充信息或等待接入",
+        data={"results": results}, trace_id=state.get("trace_id"),
+    )
+    return {"result": result.model_dump(), "agent_name": "capability_planner"}
 
 
 async def save_history(state: AgentState) -> dict:
@@ -835,6 +902,7 @@ def build_graph():
     g.add_node("order_workflow_node", _with_progress("正在查询订单审批流程", order_workflow_node))
     g.add_node("business_trip_node", _with_progress("正在等待确认", business_trip_node))
     g.add_node("unavailable_capability_node", unavailable_capability_node)
+    g.add_node("plan_capabilities", _with_progress("正在按业务能力执行", plan_capabilities_node))
     g.add_node("data_node", _with_progress("正在生成 SQL 并查询数据库...", data_node))
     g.add_node("knowledge_node", _with_progress("正在检索知识库...", knowledge_node))
     g.add_node("report_node", _with_progress("正在生成报表...", report_node))
@@ -868,7 +936,7 @@ def build_graph():
         {
             "query_understanding": "query_understanding",
             "planning": "planning",
-            "plan_capabilities": "planning",
+            "plan_capabilities": "plan_capabilities",
             "data_node": "data_node",
             "knowledge_node": "knowledge_node",
             "order_workflow_node": "order_workflow_node",
@@ -910,7 +978,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "business_trip_node", "unavailable_capability_node"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)

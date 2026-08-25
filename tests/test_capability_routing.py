@@ -92,3 +92,30 @@ async def test_capability_permission_uses_realtime_snapshot(monkeypatch):
 
     assert result["user_permissions"]["warehouse_ids"] == [5, 6]
     assert result["user_info"]["roles"] == ["ROLE_ADMIN"]
+
+
+@pytest.mark.asyncio
+async def test_multiple_capabilities_use_validated_requests_not_legacy_planner(monkeypatch):
+    """多能力请求只能由协议中已校验的能力分发，不能重交 LLM 规划。"""
+    async def unexpected_plan(*args, **kwargs):
+        raise AssertionError("多能力路由不得调用 planner.plan_task")
+
+    monkeypatch.setattr(langgraph_flow.planner, "plan_task", unexpected_plan)
+    result = await langgraph_flow.plan_capabilities_node({
+        "capability_request": {
+            "capability": "get_order_workflow",
+            "entities": {"order_no": "DFSDF4444"},
+            "capabilities": [
+                {"capability": "get_order_workflow", "entities": {"order_no": "DFSDF4444"}},
+                {"capability": "create_business_trip_request", "entities": {"destination": "北京"}},
+            ],
+        },
+        "trace_id": "trace-plan",
+    })
+
+    assert result["result"]["status"] == "need_input"
+    assert result["result"]["capability"] == "get_order_workflow"
+    assert result["result"]["trace_id"] == "trace-plan"
+    assert [item["capability"] for item in result["result"]["data"]["results"]] == [
+        "get_order_workflow", "create_business_trip_request",
+    ]
