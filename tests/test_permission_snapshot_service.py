@@ -1,4 +1,4 @@
-"""Permission snapshots are loaded from current ERP authorization data."""
+"""权限快照从当前 ERP 授权数据实时加载。"""
 
 from unittest.mock import AsyncMock
 
@@ -7,7 +7,7 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_limited_admin_snapshot_preserves_current_role_and_scopes(monkeypatch):
-    """A non-super ROLE_ADMIN remains constrained to explicitly assigned warehouses."""
+    """非超级管理员 ROLE_ADMIN 仍仅能访问显式授权的仓库。"""
     from app.services import permission_snapshot_service as snapshot_module
 
     monkeypatch.setattr(
@@ -53,7 +53,7 @@ async def test_limited_admin_snapshot_preserves_current_role_and_scopes(monkeypa
 
 @pytest.mark.asyncio
 async def test_root_snapshot_is_unrestricted(monkeypatch):
-    """A current super-admin record produces an unrestricted permission-code snapshot."""
+    """当前超级管理员记录生成不受限的权限码快照。"""
     from app.services import permission_snapshot_service as snapshot_module
 
     monkeypatch.setattr(
@@ -85,10 +85,10 @@ async def test_root_snapshot_is_unrestricted(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_missing_active_user_raises_clear_error(monkeypatch):
-    """Deleted or nonexistent users cannot obtain a permission snapshot."""
+    """已删除或不存在的用户不能获得权限快照。"""
     from app.services import permission_snapshot_service as snapshot_module
 
     monkeypatch.setattr(snapshot_module, "execute_query", AsyncMock(return_value=[]))
 
-    with pytest.raises(ValueError, match="Active user 99 was not found"):
+    with pytest.raises(ValueError, match="未找到有效用户：99"):
         await snapshot_module.PermissionSnapshotService().get(99)

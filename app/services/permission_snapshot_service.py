@@ -32,7 +32,7 @@ class PermissionSnapshotService:
             {"uid": user_id},
         )
         if not rows:
-            raise ValueError(f"Active user {user_id} was not found")
+            raise ValueError(f"未找到有效用户：{user_id}")
 
         user = rows[0]
         roles = await auth_service.get_user_roles(user_id)
