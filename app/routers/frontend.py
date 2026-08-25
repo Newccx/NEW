@@ -523,6 +523,7 @@ async def index():
         const attachmentClear = document.getElementById('attachmentClear');
         const sessionList = document.getElementById('sessionList');
         let selectedFile = null;
+        let streamingAssistant = null;
 
         function t(s) { return s; }
         const text = {
@@ -807,6 +808,29 @@ async def index():
         function addMessage(role, content, extraClass, rawText) {
             return addMessageEl(role, content, extraClass || '', rawText);
         }
+        function appendStreamingToken(content) {
+            if (!content) return;
+            if (!streamingAssistant) {
+                streamingAssistant = {
+                    element: addMessageEl('assistant', '', 'streamingAssistant', '', new Date().toISOString()),
+                    rawText: ''
+                };
+            }
+            streamingAssistant.rawText += String(content);
+            streamingAssistant.element.querySelector('.content').innerHTML = formatMarkdown(streamingAssistant.rawText);
+            scrollChatToBottom();
+        }
+        function consumeSseBuffer(buffer, onEvent) {
+            let idx;
+            while ((idx = buffer.indexOf('\n\n')) !== -1) {
+                const raw = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                const dataLine = raw.split('\n').find(line => line.indexOf('data:') === 0);
+                if (!dataLine) continue;
+                try { onEvent(JSON.parse(dataLine.slice(5).trim())); } catch (e) {}
+            }
+            return buffer;
+        }
         async function copyText(value) {
             try {
                 if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(value);
@@ -974,6 +998,7 @@ async def index():
             const sentAt = new Date().toISOString();
             addMessageEl('user', escapeHtml(q), '', q, sentAt);
             cacheConversationMessage(activeSessionId, 'user', q, sentAt);
+            streamingAssistant = null;
             input.value = '';
             input.disabled = true;
             sendBtn.disabled = true;
@@ -986,29 +1011,29 @@ async def index():
                 const decoder = new TextDecoder();
                 let buf = '';
                 let finalData = null;
+                const handleEvent = evt => {
+                    if (evt.type === 'progress') setThinking(normalizeThinking(evt.message));
+                    if (evt.type === 'token') {
+                        hideThinking();
+                        appendStreamingToken(evt.content);
+                    }
+                    if (evt.type === 'result') finalData = evt.data;
+                };
                 while (true) {
                     const { done, value } = await reader.read();
                     if (done) break;
                     buf += decoder.decode(value, { stream: true });
-                    let idx;
-                    while ((idx = buf.indexOf('\n\n')) !== -1) {
-                        const raw = buf.slice(0, idx);
-                        buf = buf.slice(idx + 2);
-                        const dataLine = raw.split('\n').find(line => line.indexOf('data:') === 0);
-                        if (!dataLine) continue;
-                        let evt;
-                        try { evt = JSON.parse(dataLine.slice(5).trim()); } catch (e) { continue; }
-                        if (evt.type === 'progress') setThinking(normalizeThinking(evt.message));
-                        if (evt.type === 'result') finalData = evt.data;
-                    }
+                    buf = consumeSseBuffer(buf, handleEvent);
                 }
+                buf += decoder.decode();
+                consumeSseBuffer(buf + '\n\n', handleEvent);
                 if (finalData) {
                     if (finalData.task_created) loadTasks();
                     const assistantText = assistantRawText(finalData);
                     if (assistantText) cacheConversationMessage(activeSessionId, 'assistant', assistantText, new Date().toISOString());
                     // 重新读取已落库的会话消息，确保当前页和刷新后的展示完全一致。
                     await openSession(activeSessionId);
-                } else {
+                } else if (!streamingAssistant) {
                     addMessage('assistant', '<div class="error-msg">' + text.noResult + '</div>');
                 }
             } catch (e) {

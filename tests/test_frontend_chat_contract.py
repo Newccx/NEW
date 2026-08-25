@@ -33,6 +33,11 @@ class FrontendChatContractTests(unittest.TestCase):
         self.assertEqual(self.html.count("await openSession(activeSessionId);"), 1)
         self.assertIn("loadSessionList();", self.html)
 
+    def test_stream_tokens_are_appended_before_final_result(self):
+        self.assertIn("evt.type === 'token'", self.html)
+        self.assertIn("appendStreamingToken", self.html)
+        self.assertIn("streamingAssistant", self.html)
+
     def test_conversation_cache_fallback_is_present(self):
         self.assertIn("cacheConversationMessage", self.html)
         self.assertIn("loadCachedConversation", self.html)

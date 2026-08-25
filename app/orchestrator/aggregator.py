@@ -6,7 +6,7 @@
 
 import logging
 
-from app.agent.llm_client import llm_client
+from app.agent.llm_client import chat_with_stream
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def _format_results(step_results: list[dict]) -> str:
 class Aggregator:
     """结果聚合器"""
 
-    async def aggregate(self, user_input: str, step_results: list[dict]) -> str:
+    async def aggregate(self, user_input: str, step_results: list[dict], stream_callback=None) -> str:
         """汇总多个步骤结果
 
         Args:
@@ -68,7 +68,7 @@ class Aggregator:
 
         prompt = AGGREGATE_PROMPT.format(user_input=user_input, task_results=task_results_text)
         try:
-            response = await llm_client.chat(prompt)
+            response = await chat_with_stream(prompt, stream_callback)
             return response.strip()
         except Exception as e:
             logger.warning(f"结果聚合失败，降级拼接原始消息: {e}")

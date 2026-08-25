@@ -33,6 +33,7 @@ class DataAgent:
         user_id: int,
         tenant_id: int,
         user_permissions: dict | None = None,
+        stream_callback=None,
     ) -> dict:
         """执行数据分析任务
 
@@ -49,13 +50,16 @@ class DataAgent:
         """
         try:
             # 1. 使用 Database Tool 执行查询
-            result = await self.db_tool.execute(
-                query=user_input,
-                messages=messages,
-                context=context,
-                user_permissions=user_permissions,
-                user_id=user_id,
-            )
+            db_kwargs = {
+                "query": user_input,
+                "messages": messages,
+                "context": context,
+                "user_permissions": user_permissions,
+                "user_id": user_id,
+            }
+            if stream_callback is not None:
+                db_kwargs["stream_callback"] = stream_callback
+            result = await self.db_tool.execute(**db_kwargs)
 
             # 2. 更新上下文
             data = result.get("data") or []

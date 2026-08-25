@@ -164,6 +164,10 @@ async def natural_language_query_stream(
             """进度回调，由图节点调用"""
             await queue.put({"type": "progress", "message": message})
 
+        async def token_stream(content: str) -> None:
+            """用户可见回答 token 回调，逐片段推送到 SSE。"""
+            await queue.put({"type": "token", "content": content})
+
         async def run() -> None:
             """后台执行编排，完成后放入结果事件，最后放结束哨兵"""
             try:
@@ -175,6 +179,7 @@ async def natural_language_query_stream(
                     intent=intent or None,
                     user_permissions=user_permissions,
                     progress_callback=progress,
+                    stream_callback=token_stream,
                     user_info=user_info,
                 )
                 # 持久化：保存助手回复（数据用标准 Markdown 表格，与 POST /query 一致）

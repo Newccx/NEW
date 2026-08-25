@@ -7,8 +7,35 @@
 覆盖优先级：显式实参 > 配置中心缓存 > settings 默认。
 """
 
+import json
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+
 import httpx
 from app.config import settings
+
+
+StreamCallback = Callable[[str], Awaitable[None]]
+_stream_callback: ContextVar[StreamCallback | None] = ContextVar(
+    "llm_stream_callback", default=None
+)
+
+
+@asynccontextmanager
+async def llm_stream_scope(callback: StreamCallback | None):
+    """在指定的用户可见回答阶段启用 token 回调。"""
+    token = _stream_callback.set(callback)
+    try:
+        yield
+    finally:
+        _stream_callback.reset(token)
+
+
+async def _emit_stream_text(text: str) -> None:
+    callback = _stream_callback.get()
+    if callback is not None and text:
+        await callback(text)
 
 
 class LLMClient:
@@ -121,21 +148,41 @@ class LLMClient:
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature,
             "max_tokens": max_tokens,
+            "stream": True,
         }
 
         timeout = getattr(settings, 'llm_timeout', 120)
         async with httpx.AsyncClient(timeout=float(timeout)) as client:
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 f"{base_url}/v1/chat/completions",
                 headers=headers,
                 json=data,
-            )
+            ) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    raise Exception(f"LLM 调用失败: {response.status_code} - {response.text}")
 
-            if response.status_code != 200:
-                raise Exception(f"LLM 调用失败: {response.status_code} - {response.text}")
-
-            result = response.json()
-            return result["choices"][0]["message"]["content"].strip()
+                chunks = []
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    content = (
+                        event.get("choices", [{}])[0]
+                        .get("delta", {})
+                        .get("content")
+                    )
+                    if content:
+                        chunks.append(content)
+                        await _emit_stream_text(content)
+                return "".join(chunks).strip()
 
     async def _call_anthropic(self, prompt: str, model: str, max_tokens: int, api_key: str) -> str:
         """调用 Anthropic Claude 接口"""
@@ -149,21 +196,37 @@ class LLMClient:
             "model": model,
             "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": prompt}],
+            "stream": True,
         }
 
         timeout = getattr(settings, 'llm_timeout', 120)
         async with httpx.AsyncClient(timeout=float(timeout)) as client:
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 "https://api.anthropic.com/v1/messages",
                 headers=headers,
                 json=data,
-            )
+            ) as response:
+                if response.status_code != 200:
+                    await response.aread()
+                    raise Exception(f"LLM 调用失败: {response.status_code} - {response.text}")
 
-            if response.status_code != 200:
-                raise Exception(f"LLM 调用失败: {response.status_code} - {response.text}")
-
-            result = response.json()
-            return result["content"][0]["text"].strip()
+                chunks = []
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    try:
+                        event = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get("type") == "message_stop":
+                        break
+                    content = (event.get("delta") or {}).get("text")
+                    if content:
+                        chunks.append(content)
+                        await _emit_stream_text(content)
+                return "".join(chunks).strip()
 
 
 # 简易日志（避免依赖循环，用模块级函数包装）
@@ -175,3 +238,9 @@ logger_info = _logger.info
 
 # 全局客户端实例
 llm_client = LLMClient()
+
+
+async def chat_with_stream(prompt: str, callback: StreamCallback | None) -> str:
+    """生成用户可见回答，并在回调存在时推送 token。"""
+    async with llm_stream_scope(callback):
+        return await llm_client.chat(prompt)

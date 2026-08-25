@@ -9,7 +9,7 @@
 import logging
 from typing import Optional
 
-from app.agent.llm_client import llm_client
+from app.agent.llm_client import chat_with_stream
 from app.memory import session_memory
 from app.services import knowledge_service
 
@@ -68,6 +68,7 @@ class KnowledgeAgent:
         session_id: str,
         user_id: int,
         tenant_id: int,
+        stream_callback=None,
     ) -> dict:
         """执行知识检索任务
 
@@ -118,7 +119,7 @@ class KnowledgeAgent:
                     chunks=chunks_text, user_input=user_input,
                     context_block=context_block,
                 )
-                response = await llm_client.chat(prompt)
+                response = await chat_with_stream(prompt, stream_callback)
                 return {
                     "status": "ok",
                     "data": chunks,
@@ -131,7 +132,7 @@ class KnowledgeAgent:
                     user_input=user_input,
                     context_block=context_block,
                 )
-                response = await llm_client.chat(prompt)
+                response = await chat_with_stream(prompt, stream_callback)
                 return {
                     "status": "ok",
                     "data": None,
@@ -143,8 +144,9 @@ class KnowledgeAgent:
             logger.error(f"Knowledge Agent 执行失败: {e}", exc_info=True)
             # 异常时也尝试 LLM 兜底
             try:
-                response = await llm_client.chat(
-                    f"用户问了以下问题，请作为友好客服回答：\n{user_input}"
+                response = await chat_with_stream(
+                    f"用户问了以下问题，请作为友好客服回答：\n{user_input}",
+                    stream_callback,
                 )
                 return {
                     "status": "ok",

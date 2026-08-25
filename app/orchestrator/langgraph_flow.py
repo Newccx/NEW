@@ -58,6 +58,7 @@ class AgentState(TypedDict, total=False):
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
     progress_callback: Any  # 进度回调（可选，流式输出）
+    stream_callback: Any    # 用户可见回答 token 回调（可选）
 
 
 async def _emit_progress(state: AgentState, message: str) -> None:
@@ -203,11 +204,14 @@ async def data_node(state: AgentState) -> dict:
         user_input, state.get("messages") or [], context,
     )
     agent = DataAgent()
-    result = await agent.execute(
+    agent_args = (
         resolved_query, state.get("messages") or [], context,
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
         state.get("user_permissions"),
     )
+    if state.get("stream_callback") is not None:
+        agent_args += (state["stream_callback"],)
+    result = await agent.execute(*agent_args)
 
     # 查询成功时，把完整结构化结果写入 context（供后续追问复用）
     if result.get("status") == "ok":
@@ -232,10 +236,13 @@ async def knowledge_node(state: AgentState) -> dict:
     if denied is not None:
         return {"result": denied, "agent_name": "knowledge_agent"}
     agent = KnowledgeAgent()
-    result = await agent.execute(
+    agent_args = (
         state["user_input"], state.get("messages") or [], state.get("context") or {},
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
     )
+    if state.get("stream_callback") is not None:
+        agent_args += (state["stream_callback"],)
+    result = await agent.execute(*agent_args)
     return {"result": result, "agent_name": "knowledge_agent"}
 
 
@@ -317,7 +324,7 @@ async def conversation_node(state: AgentState) -> dict:
     except Exception:
         pass
 
-    from app.agent.llm_client import llm_client
+    from app.agent.llm_client import chat_with_stream
     prompt = f"""你是一个企业 AI 助手，具有对话记忆能力。根据对话历史回答用户问题。
 
 ## 对话历史
@@ -335,7 +342,7 @@ async def conversation_node(state: AgentState) -> dict:
 - 如果是闲聊/问候，友好自然地回应
 - 简洁回答，不要过度展开
 - 如果用户想查询数据但本节点无法处理，建议具体查询方式"""
-    response = await llm_client.chat(prompt)
+    response = await chat_with_stream(prompt, state.get("stream_callback"))
     return {
         "result": {"status": "ok", "data": None, "sql": None, "message": response.strip()},
         "agent_name": "memory_handler",
@@ -591,7 +598,9 @@ async def aggregate_node(state: AgentState) -> dict:
     """结果聚合：把多个子任务结果汇总成一段连贯回答"""
     from app.orchestrator.aggregator import aggregator
     plan_results = state.get("plan_results") or []
-    message = await aggregator.aggregate(state["user_input"], plan_results)
+    message = await aggregator.aggregate(
+        state["user_input"], plan_results, state.get("stream_callback")
+    )
     return {
         "result": {"status": "ok", "data": None, "sql": None, "message": message},
         "agent_name": "planner",

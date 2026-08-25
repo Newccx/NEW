@@ -72,6 +72,7 @@ class Orchestrator:
         intent: str = None,
         user_permissions: dict | None = None,
         progress_callback: Callable | None = None,
+        stream_callback: Callable | None = None,
         user_info: dict | None = None,
     ) -> dict:
         """处理用户请求（基于 LangGraph 图执行）
@@ -83,6 +84,7 @@ class Orchestrator:
             tenant_id: 租户 ID
             intent: 前端直达意图（可选，快捷按钮直接携带，跳过分类）
             progress_callback: 进度回调（可选，流式输出时由各图节点调用）
+            stream_callback: 用户可见回答 token 回调（可选）
             user_info: 用户完整信息（含 roles/is_super_admin，供 Policy Engine 做 RBAC 判定）
 
         Returns:
@@ -110,6 +112,7 @@ class Orchestrator:
             "user_permissions": user_permissions or {},
             "user_info": user_info or {},
             "progress_callback": progress_callback,
+            "stream_callback": stream_callback,
         }
 
         try:

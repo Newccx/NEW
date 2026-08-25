@@ -171,7 +171,8 @@ class DatabaseTool:
         self._schema_cache = None
 
     async def execute(self, query: str, messages: list[dict], context: dict,
-                      user_permissions: dict | None = None, user_id: int = 0) -> dict:
+                      user_permissions: dict | None = None, user_id: int = 0,
+                      stream_callback=None) -> dict:
         """执行自然语言查询，SQL 错误时自动修正重试
 
         Args:
@@ -263,7 +264,7 @@ class DatabaseTool:
             result = self._translate_fields(result)
 
             # 9. 生成摘要
-            summary = await self._generate_summary(query, result)
+            summary = await self._generate_summary(query, result, stream_callback)
 
             return {"status": "ok", "data": result, "sql": sql, "message": summary}
 
@@ -706,7 +707,7 @@ class DatabaseTool:
             logger.error(f"SQL 修正失败: {e}")
         return None
 
-    async def _generate_summary(self, question: str, rows: list[dict]) -> str:
+    async def _generate_summary(self, question: str, rows: list[dict], stream_callback=None) -> str:
         """生成查询结果摘要。
 
         默认使用模板（查询到 N 条记录）；仅当配置 llm_enable_summary 为 True 时才调用 LLM。
@@ -718,7 +719,8 @@ class DatabaseTool:
             return f"查询到 {n} 条记录"
         try:
             from app.agent.prompts import EXPLAIN_PROMPT
+            from app.agent.llm_client import chat_with_stream
             prompt = EXPLAIN_PROMPT.format(question=question, result=str(rows[:10]))
-            return await llm_client.chat(prompt)
+            return await chat_with_stream(prompt, stream_callback)
         except Exception:
             return f"查询到 {n} 条记录"
