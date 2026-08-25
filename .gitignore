@@ -36,6 +36,9 @@ htmlcov/
 # Spike 验证目录
 spike/
 
+# Codex 隔离工作区
+.worktrees/
+
 # 环境信息（包含敏感信息）
 ENVIRONMENT.md
 
