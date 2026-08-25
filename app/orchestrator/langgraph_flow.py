@@ -37,6 +37,7 @@ from app.agents.report_agent import ReportAgent
 from app.tasks.planner import parse_plan_input, split_today, split_month, split_year
 from app.tasks.service import get_workday_sets, create_task
 from app.policy.engine import evaluate_policy, PolicyDecision
+from app.services.permission_snapshot_service import permission_snapshot_service
 
 logger = logging.getLogger(__name__)
 
