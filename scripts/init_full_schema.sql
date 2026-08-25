@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 -- 2. 消息表
 CREATE TABLE IF NOT EXISTS messages (
     message_id VARCHAR(36) PRIMARY KEY COMMENT '消息ID',
+    sequence_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE COMMENT '消息写入顺序',
     session_id VARCHAR(36) NOT NULL COMMENT '会话ID',
     role VARCHAR(10) NOT NULL COMMENT 'user/assistant/tool',
     content TEXT COMMENT '文本内容',

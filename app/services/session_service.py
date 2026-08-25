@@ -134,7 +134,7 @@ async def get_session_messages(session_id: str, limit: int = MAX_MESSAGES) -> li
         SELECT role, content, created_at
         FROM messages
         WHERE session_id = :sid
-        ORDER BY created_at ASC
+        ORDER BY sequence_id ASC
         LIMIT :lim
         """,
         {"sid": session_id, "lim": limit},
