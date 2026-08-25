@@ -178,6 +178,21 @@ class UserMemory:
             logger.error(f"获取默认过滤条件失败: {e}", exc_info=True)
             return {}
 
+    async def get_preferred_name(self, user_id: int) -> str:
+        """获取用户希望被称呼的名字。"""
+        preferences = await self.get_user_preferences(user_id)
+        return str(preferences.get("preferred_name") or "").strip()
+
+    async def set_preferred_name(self, user_id: int, name: str) -> bool:
+        """保存用户希望被称呼的名字，后续会话继续使用。"""
+        normalized_name = (name or "").replace("\r", " ").replace("\n", " ").strip()
+        if not user_id or not normalized_name:
+            return False
+
+        preferences = await self.get_user_preferences(user_id)
+        preferences["preferred_name"] = normalized_name[:32]
+        return await self.update_user_preferences(user_id, preferences)
+
 
 # 全局实例
 user_memory = UserMemory()

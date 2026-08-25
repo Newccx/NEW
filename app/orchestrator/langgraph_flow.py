@@ -11,6 +11,7 @@
 自然语言理解与生成。
 """
 
+import json
 import logging
 from datetime import datetime
 from typing import TypedDict, Any
@@ -23,6 +24,8 @@ from app.security.audit import audit_logger
 from app.memory import session_memory
 from app.memory.task_memory import task_memory
 from app.memory.extractor import memory_extractor
+from app.memory.user_memory import user_memory
+from app.agent.llm_client import chat_with_stream
 from app.orchestrator.planner import planner, extract_task_title
 from app.tools.follow_up_router import should_reuse_result, compose_reuse_reply
 from app.tools.time_tool import TimeTool
@@ -324,7 +327,6 @@ async def conversation_node(state: AgentState) -> dict:
     except Exception:
         pass
 
-    from app.agent.llm_client import chat_with_stream
     prompt = f"""你是一个企业 AI 助手，具有对话记忆能力。根据对话历史回答用户问题。
 
 ## 对话历史
@@ -346,6 +348,54 @@ async def conversation_node(state: AgentState) -> dict:
     return {
         "result": {"status": "ok", "data": None, "sql": None, "message": response.strip()},
         "agent_name": "memory_handler",
+    }
+
+
+async def profile_node(state: AgentState) -> dict:
+    """处理用户身份、权限说明及长期称呼偏好。"""
+    user_id = state.get("user_id", 0)
+    user_info = state.get("user_info") or {}
+    permissions = state.get("user_permissions") or {}
+    preferred_name = await user_memory.get_preferred_name(user_id) if user_id else ""
+
+    prompt = f"""你是企业 AI 助手，负责回答当前登录用户的个人信息问题。
+
+只能基于下列已验证信息回答，绝不能虚构用户名、权限或数据范围。若用户问“我是谁”，自然简短地说明其用户名；如已保存称呼则优先使用，否则可邀请用户告诉你希望的称呼。
+若用户表达了希望被如何称呼，action 必须为 set_preferred_name 并提取 preferred_name。除这种情况外不要修改称呼。
+
+当前登录用户信息：
+- 用户名：{user_info.get('username') or '未提供'}
+- 姓名：{user_info.get('real_name') or '未提供'}
+- 已保存称呼：{preferred_name or '未设置'}
+- 功能权限代码：{permissions.get('perm_codes') or []}
+- 仓库数据范围：{permissions.get('warehouse_ids') or []}
+- 区域数据范围：{permissions.get('region_ids') or []}
+- 客户数据范围：{permissions.get('customer_ids') or []}
+- 商品数据范围：{permissions.get('product_ids') or []}
+
+用户输入：{state['user_input']}
+
+只输出 JSON，不要代码块：
+{{"action":"identity|permissions|set_preferred_name","preferred_name":"","reply":"给用户的自然语言回复"}}"""
+    raw = await chat_with_stream(prompt, state.get("stream_callback"))
+    try:
+        payload = json.loads(raw)
+    except (TypeError, json.JSONDecodeError):
+        payload = {}
+
+    action = payload.get("action") if isinstance(payload, dict) else ""
+    new_name = str(payload.get("preferred_name") or "").strip() if isinstance(payload, dict) else ""
+    if action == "set_preferred_name" and new_name and user_id:
+        await user_memory.set_preferred_name(user_id, new_name)
+
+    reply = str(payload.get("reply") or "").strip() if isinstance(payload, dict) else ""
+    if not reply:
+        display_name = preferred_name or user_info.get("real_name") or user_info.get("username") or "当前用户"
+        reply = f"你是{display_name}。如果你希望我用其他称呼，请告诉我。"
+
+    return {
+        "result": {"status": "ok", "data": None, "sql": None, "message": reply},
+        "agent_name": "profile_agent",
     }
 
 
@@ -470,7 +520,9 @@ async def task_create_node(state: AgentState) -> dict:
 # ─────────────────────────── 多任务编排节点 ───────────────────────────
 
 async def query_understanding_node(state: AgentState) -> dict:
-    """多意图识别与复杂度路由（确定性规则优先，LLM 兜底）"""
+    """多意图识别与复杂度路由。个人信息请求无需进入任务规划。"""
+    if state.get("intent") == "profile":
+        return {"requires_planning": False}
     from app.orchestrator.query_understanding import query_understanding
     analysis = await query_understanding.analyze(
         state["user_input"], state.get("messages"),
@@ -620,6 +672,7 @@ def route_by_intent(state: AgentState) -> str:
         "update": "write_node",
         "memory": "conversation_node",
         "chat": "conversation_node",
+        "profile": "profile_node",
         "time": "time_node",
         "weather": "weather_node",
         "task_plan": "task_plan_node",
@@ -664,6 +717,7 @@ def build_graph():
     g.add_node("report_node", _with_progress("正在生成报表...", report_node))
     g.add_node("write_node", _with_progress("正在执行写操作...", write_node))
     g.add_node("conversation_node", _with_progress("正在生成回答...", conversation_node))
+    g.add_node("profile_node", _with_progress("正在读取个人信息...", profile_node))
     g.add_node("time_node", _with_progress("正在获取时间...", time_node))
     g.add_node("weather_node", _with_progress("正在查询天气...", weather_node))
     g.add_node("task_plan_node", _with_progress("正在规划任务...", task_plan_node))
@@ -697,6 +751,7 @@ def build_graph():
             "report_node": "report_node",
             "write_node": "write_node",
             "conversation_node": "conversation_node",
+            "profile_node": "profile_node",
             "time_node": "time_node",
             "weather_node": "weather_node",
             "task_plan_node": "task_plan_node",
@@ -715,7 +770,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "time_node", "weather_node", "task_plan_node", "task_create_node"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)

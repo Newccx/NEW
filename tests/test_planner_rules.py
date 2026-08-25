@@ -99,57 +99,57 @@ def test_weather_intent_by_rules():
 
 
 # ============================================================
-# 集成测试：classify_intent（规则优先 + LLM 兜底）
+# 集成测试：classify_intent（LLM 优先 + 输出校验）
 # ============================================================
 
 @pytest.mark.asyncio
-async def test_query_intent_no_llm_call():
-    """查询类意图由规则直接判定，不调用 LLM"""
-    mock_chat = AsyncMock(return_value="garbage")
+async def test_query_intent_uses_llm():
+    """查询类意图由 LLM 结合语义判定。"""
+    mock_chat = AsyncMock(return_value="query")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("查询所有仓库的库存")
     assert result == "query"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_chat_intent_no_llm_call():
-    """闲聊类意图规则直接命中，不调用 LLM"""
-    mock_chat = AsyncMock(return_value="garbage")
+async def test_chat_intent_uses_llm():
+    """闲聊类意图由 LLM 结合语义判定。"""
+    mock_chat = AsyncMock(return_value="chat")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("你好")
     assert result == "chat"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_memory_intent_no_llm_call():
-    """记忆类意图规则直接命中"""
-    mock_chat = AsyncMock(return_value="garbage")
+async def test_memory_intent_uses_llm():
+    """记忆类意图由 LLM 结合语义判定。"""
+    mock_chat = AsyncMock(return_value="memory")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("刚才聊了什么")
     assert result == "memory"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_time_intent_no_llm_call():
-    """时间类意图规则直接命中"""
-    mock_chat = AsyncMock(return_value="garbage")
+async def test_time_intent_uses_llm():
+    """时间类意图由 LLM 结合语义判定。"""
+    mock_chat = AsyncMock(return_value="time")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("现在几点")
     assert result == "time"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_weather_intent_no_llm_call():
-    """天气类意图规则直接命中"""
-    mock_chat = AsyncMock(return_value="garbage")
+async def test_weather_intent_uses_llm():
+    """天气类意图由 LLM 结合语义判定。"""
+    mock_chat = AsyncMock(return_value="weather")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("今天天气怎么样")
     assert result == "weather"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -323,14 +323,14 @@ def test_unrelated_short_input_not_follow_up():
 # ============================================================
 
 @pytest.mark.asyncio
-async def test_context_aware_routes_to_query_before_llm():
-    """有数据上下文 + 规则零命中 → 上下文感知判为 query，不调 LLM"""
+async def test_context_aware_routes_to_query_with_llm():
+    """有数据上下文时，LLM 能据上下文把追问识别为 query。"""
     ctx = make_data_context()
-    mock_chat = AsyncMock(return_value="chat")
+    mock_chat = AsyncMock(return_value="query")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
         result = await planner.classify_intent("什么意思只有2个仓库", context=ctx)
     assert result == "query"
-    mock_chat.assert_not_called()  # 不应该走到 LLM
+    mock_chat.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -344,12 +344,11 @@ async def test_context_aware_no_data_context_still_falls_back_to_llm():
 
 
 @pytest.mark.asyncio
-async def test_context_aware_rule_hit_still_wins():
-    """规则命中时仍然直接返回，不走上下文感知"""
+async def test_context_aware_rule_hit_still_uses_llm():
+    """即使关键词可命中，也由 LLM 统一判断意图。"""
     ctx = make_data_context()
-    mock_chat = AsyncMock(return_value="garbage")
+    mock_chat = AsyncMock(return_value="chat")
     with patch("app.orchestrator.planner.llm_client.chat", mock_chat):
-        # "你好" 规则引擎命中 chat，应直接返回 chat，不走到 _is_data_follow_up
         result = await planner.classify_intent("你好", context=ctx)
     assert result == "chat"
-    mock_chat.assert_not_called()
+    mock_chat.assert_called_once()

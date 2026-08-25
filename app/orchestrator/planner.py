@@ -1,13 +1,12 @@
 """任务规划器
 
 职责：
-- 意图理解（规则引擎优先：打分制 + 置信度判定 → 无歧义直接返回；歧义/未命中 → LLM 兜底）
+- 意图理解（LLM 结合上下文判定，确定性代码校验输出）
 - 任务分解
 - 执行计划生成
 
-设计文档 §2.2「确定性优先」：规则引擎打分判定无歧义时直接返回，不调用 LLM；
-只有当多意图比分接近（歧义）或完全无关键词命中时，才调用 LLM 结合上下文判断。
-这样既保证了确定性场景的低延迟和零成本，又能在长尾/省略/指代场景利用 LLM 的语义理解能力。
+意图语义由 LLM 统一理解，避免关键词覆盖不足导致错误路由；LLM 输出仍由白名单校验，
+权限、数据范围和写操作风控仍由后续确定性链路强制执行。
 """
 
 import logging
@@ -83,7 +82,7 @@ INTENT_RULES = [
 _RULE_CONFIDENCE_RATIO = 2.0
 
 # 合法意图集合（LLM 输出校验白名单，防止脏数据透传到下游路由）
-VALID_INTENTS = {"query", "create", "update", "report", "knowledge", "memory", "time", "weather", "chat", "task_plan", "task_create"}
+VALID_INTENTS = {"query", "create", "update", "report", "knowledge", "memory", "time", "weather", "chat", "profile", "task_plan", "task_create"}
 
 # 意图分类 Prompt
 INTENT_CLASSIFY_PROMPT = """你是一名专业的用户意图分类器，需要根据对话上下文和当前用户输入判断其所属意图类别。
@@ -157,6 +156,14 @@ INTENT_CLASSIFY_PROMPT = """你是一名专业的用户意图分类器，需要�
   “你是谁”
   “最近怎么样”
 
+- profile：
+  用户询问自己的身份、功能权限、数据权限，或希望设置/修改助手对自己的称呼。
+  示例：
+  “我是谁”
+  “我有哪些权限”
+  “我能看哪些仓库的数据”
+  “以后叫我小王”
+
 - task_plan：
   用户希望规划/切分任务，输入包含「今日任务」「本月任务」「本年任务」等。
   示例：
@@ -178,7 +185,7 @@ INTENT_CLASSIFY_PROMPT = """你是一名专业的用户意图分类器，需要�
 5. 如果多个类别都符合，选择用户主要目的对应的类别。
 6. 输出必须严格匹配以下格式：
 
-query / create / update / report / knowledge / memory / time / weather / chat / task_plan / task_create
+query / create / update / report / knowledge / memory / time / weather / chat / profile / task_plan / task_create
 
 【对话历史】
 {conversation_history}
@@ -458,13 +465,7 @@ class Planner:
     async def classify_intent(
         self, user_input: str, messages: list[dict] | None = None, context: dict | None = None,
     ) -> str:
-        """意图分类：规则引擎优先，LLM 兜底
-
-        流程：
-        1. 规则引擎打分判定 — 无歧义时直接返回，不调用 LLM（零延迟、零成本）
-        2. 上下文感知 — 上一轮有查询结果且当前输入似数据追问时，直接判 query
-        3. 歧义或未命中 → 调用 LLM（带对话上下文），输出做合法性校验
-           （校验失败兜底返回 "query"，不向透传脏数据）
+        """意图分类：由 LLM 根据上下文统一判定，输出由白名单校验。
 
         Args:
             user_input: 用户输入
@@ -478,18 +479,7 @@ class Planner:
         if not user_input or not user_input.strip():
             return "unknown"
 
-        # 1. 规则引擎优先：打分判定无歧义时直接返回
-        rule_result = self._classify_by_rules(user_input)
-        if rule_result is not None:
-            return rule_result
-
-        # 2. 上下文感知：上一轮有数据查询结果，当前输入似在追问/质疑数据
-        if self._is_data_follow_up(user_input, context or {}):
-            logger.info(f"上下文感知判定为 query: {user_input[:50]}")
-            return "query"
-
-        # 3. 规则引擎无法裁决 → LLM 兜底（带对话上下文）
-        # 3a. 构建对话历史
+        # 构建对话历史与上一轮数据上下文，让 LLM 能理解省略表达和追问。
         history_text = "（无历史对话）"
         if messages:
             recent = messages[-20:]  # 最近20条消息（10轮对话）
@@ -499,7 +489,6 @@ class Planner:
                     for m in recent
                 ])
 
-        # 3b. 构建上一轮数据查询上下文（防止 LLM 不知道刚才查过数据）
         data_context_text = ""
         ctx = context or {}
         last_query = ctx.get("last_query")
@@ -522,7 +511,7 @@ class Planner:
         )
         llm_raw = (await llm_client.chat(prompt)).strip().lower()
 
-        # 3. LLM 输出合法性校验：防止夹带解释文字或非法类别透传到下游
+        # LLM 输出合法性校验：防止夹带解释文字或非法类别透传到下游。
         if llm_raw not in VALID_INTENTS:
             logger.warning(
                 f"LLM 输出非法意图类别，兜底为 query: "

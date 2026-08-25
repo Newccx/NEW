@@ -53,6 +53,12 @@ async def test_task_plan_node_today(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_classify_intent_task_plan(monkeypatch):
-    """规则引擎识别「本月任务」为 task_plan 意图"""
-    from app.orchestrator.planner import planner
+    """LLM 识别「本月任务」为 task_plan 意图。"""
+    from app.orchestrator import planner as planner_module
+
+    async def fake_chat(prompt):
+        return "task_plan"
+
+    monkeypatch.setattr(planner_module.llm_client, "chat", fake_chat)
+    planner = planner_module.planner
     assert await planner.classify_intent("本月任务：梳理采购流程") == "task_plan"
