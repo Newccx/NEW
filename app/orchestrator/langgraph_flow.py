@@ -27,6 +27,7 @@ from app.memory.extractor import memory_extractor
 from app.memory.user_memory import user_memory
 from app.agent.llm_client import chat_with_stream
 from app.orchestrator.planner import planner, extract_task_title
+from app.orchestrator.capability_schema import CapabilityResult
 from app.tools.follow_up_router import should_reuse_result, compose_reuse_reply
 from app.tools.time_tool import TimeTool
 from app.tools.weather_tool import WeatherTool
@@ -49,6 +50,7 @@ class AgentState(TypedDict, total=False):
     user_id: int
     tenant_id: int
     intent: str          # 前端直达意图（query/create/...）或规则引擎结果
+    capability_request: dict  # 经白名单校验的业务能力请求
     messages: list[dict]
     context: dict
     result: dict
@@ -129,16 +131,47 @@ async def save_user_message(state: AgentState) -> dict:
 
 
 async def classify_intent(state: AgentState) -> dict:
-    """意图分类（确定性规则优先，未命中 LLM 兜底）"""
-    # 前端快捷入口直接携带意图，跳过分类（设计文档 §5.1）
+    """识别业务能力；仅显式传入的兼容意图可绕过该协议。"""
+    # 前端兼容入口显式携带旧意图时，保留原有路由。
     if state.get("intent"):
         logger.info(f"前端直达意图: {state['intent']} (输入: {state['user_input'][:50]})")
         return {}
 
-    intent = await planner.classify_intent(
+    request = await planner.classify_capability(
         state["user_input"], state.get("messages"), state.get("context"),
     )
-    return {"intent": intent}
+    if request.capability == "need_input" or request.missing_fields:
+        request_data = request.model_dump()
+        request_data["missing_fields"] = request.missing_fields
+        return {
+            "intent": "need_input",
+            "capability_request": request_data,
+        }
+
+    # 能力处理器会在后续编排任务中接入；当前仅将可安全兼容的读能力映射到旧节点。
+    compatible_intents = {
+        "get_my_profile": "profile",
+        "query_business_data": "query",
+        "query_knowledge": "knowledge",
+    }
+    return {
+        "intent": compatible_intents.get(request.capability, "need_input"),
+        "capability_request": request.model_dump(),
+    }
+
+
+async def need_input_node(state: AgentState) -> dict:
+    """返回结构化补参结果，避免异常能力请求进入通用查询链路。"""
+    request = state.get("capability_request") or {}
+    missing_fields = request.get("missing_fields", [])
+    result = CapabilityResult(
+        status="need_input",
+        capability=request.get("capability", "need_input"),
+        message="请补充必要的业务信息后再试",
+        data={"missing_fields": missing_fields},
+        trace_id=state.get("trace_id"),
+    )
+    return {"result": result.model_dump(), "agent_name": "capability_router"}
 
 
 async def save_history(state: AgentState) -> dict:
@@ -522,7 +555,7 @@ async def task_create_node(state: AgentState) -> dict:
 
 async def query_understanding_node(state: AgentState) -> dict:
     """多意图识别与复杂度路由。个人信息请求无需进入任务规划。"""
-    if state.get("intent") == "profile":
+    if state.get("intent") in {"profile", "need_input"}:
         return {"requires_planning": False}
     from app.orchestrator.query_understanding import query_understanding
     analysis = await query_understanding.analyze(
@@ -678,8 +711,9 @@ def route_by_intent(state: AgentState) -> str:
         "weather": "weather_node",
         "task_plan": "task_plan_node",
         "task_create": "task_create_node",
+        "need_input": "need_input_node",
     }
-    return mapping.get(intent, "data_node")
+    return mapping.get(intent, "need_input_node")
 
 
 def route_after_understanding(state: AgentState) -> str:
@@ -713,6 +747,7 @@ def build_graph():
     g.add_node("security_check", security_check)
     g.add_node("save_user_message", save_user_message)
     g.add_node("classify_intent", _with_progress("正在理解问题...", classify_intent))
+    g.add_node("need_input_node", _with_progress("正在等待补充信息...", need_input_node))
     g.add_node("data_node", _with_progress("正在生成 SQL 并查询数据库...", data_node))
     g.add_node("knowledge_node", _with_progress("正在检索知识库...", knowledge_node))
     g.add_node("report_node", _with_progress("正在生成报表...", report_node))
@@ -757,6 +792,7 @@ def build_graph():
             "weather_node": "weather_node",
             "task_plan_node": "task_plan_node",
             "task_create_node": "task_create_node",
+            "need_input_node": "need_input_node",
         },
     )
 
@@ -771,7 +807,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)

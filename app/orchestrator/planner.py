@@ -570,7 +570,10 @@ class Planner:
             user_input=user_input,
         )
         try:
-            raw = (await llm_client.chat(prompt)).strip()
+            raw = await llm_client.chat(prompt)
+            if not isinstance(raw, str):
+                raise ValueError("业务能力识别未返回文本")
+            raw = raw.strip()
             parsed = json.loads(raw)
             if not isinstance(parsed, dict):
                 raise ValueError("能力请求不是 JSON 对象")

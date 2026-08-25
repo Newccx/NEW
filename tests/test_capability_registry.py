@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.orchestrator.capability_registry import registry
-from app.orchestrator.capability_schema import CapabilityRequest
+from app.orchestrator.capability_schema import CapabilityRequest, CapabilityResult
+from app.orchestrator.langgraph_flow import classify_intent, route_by_intent
 from app.orchestrator.planner import planner
 
 
@@ -13,6 +14,18 @@ def test_order_workflow_request_requires_order_number():
     """订单流程查询缺少订单号时必须安全地要求补充。"""
     request = CapabilityRequest(capability="get_order_workflow", entities={})
     assert request.missing_fields == ["order_no"]
+
+
+@pytest.mark.parametrize("value", [None, "", "   ", 0, [], {}])
+def test_required_entity_blank_or_non_text_counts_as_missing(value):
+    """订单号为空白或非文本时必须要求补充。"""
+    request = CapabilityRequest(capability="get_order_workflow", entities={"order_no": value})
+    assert request.missing_fields == ["order_no"]
+
+
+def test_capability_result_supports_not_found():
+    """业务对象不存在时返回明确状态。"""
+    assert CapabilityResult(status="not_found", capability="get_order_workflow", message="订单不存在").status == "not_found"
 
 
 def test_registry_rejects_unregistered_capability():
@@ -45,3 +58,21 @@ async def test_unregistered_capability_output_returns_need_input():
     with patch("app.orchestrator.planner.llm_client.chat", AsyncMock(return_value='{"capability":"drop_all_tables","entities":{}}')):
         request = await planner.classify_capability("删除所有表")
     assert request.capability == "need_input"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [None, 123, []])
+async def test_non_text_capability_output_returns_need_input(reply):
+    """LLM 未返回文本时必须安全要求补充，不能抛出属性错误。"""
+    with patch("app.orchestrator.planner.llm_client.chat", AsyncMock(return_value=reply)):
+        request = await planner.classify_capability("查询订单")
+    assert request.capability == "need_input"
+
+
+@pytest.mark.asyncio
+async def test_production_classification_malformed_output_never_routes_to_data_node():
+    """生产分类链路遇到异常输出只能进入补参节点，不能生成通用 SQL。"""
+    with patch("app.orchestrator.planner.llm_client.chat", AsyncMock(return_value="非 JSON 输出")):
+        update = await classify_intent({"user_input": "查询数据", "messages": [], "context": {}})
+    assert update["intent"] == "need_input"
+    assert route_by_intent(update) == "need_input_node"

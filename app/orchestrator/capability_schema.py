@@ -22,7 +22,8 @@ class CapabilityRequest(BaseModel):
             return []
         return [
             field for field in definition.required_entities
-            if self.entities.get(field) is None or self.entities.get(field) == ""
+            if not isinstance(self.entities.get(field), str)
+            or not self.entities[field].strip()
         ]
 
     @property
@@ -36,7 +37,7 @@ class CapabilityRequest(BaseModel):
 class CapabilityResult(BaseModel):
     """能力执行后的统一安全响应。"""
 
-    status: Literal["ok", "need_input", "waiting_confirm", "denied", "error"]
+    status: Literal["ok", "need_input", "waiting_confirm", "denied", "not_found", "error"]
     capability: str
     message: str
     data: dict[str, Any] | None = None
