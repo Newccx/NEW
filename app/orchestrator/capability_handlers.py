@@ -66,7 +66,7 @@ class ProfileCapabilityHandler:
             f"超级管理员：{admin_text}。角色：{roles}。"
         )
         if data["is_super_admin"]:
-            return prefix + "数据范围：不受限。"
+            return prefix + "仓库范围：不受限。区域范围：不受限。客户范围：不受限。商品范围：不受限。"
         return (
             prefix
             + f"仓库范围：{ProfileCapabilityHandler._scope_text(data['warehouse_ids'])}。"

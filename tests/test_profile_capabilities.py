@@ -57,7 +57,10 @@ async def test_root_permission_reply_is_unrestricted(monkeypatch):
     assert result.data["is_super_admin"] is True
     assert result.data["permission_codes"] is None
     assert "超级管理员：是" in result.message
-    assert "数据范围：不受限" in result.message
+    assert "仓库范围：不受限" in result.message
+    assert "区域范围：不受限" in result.message
+    assert "客户范围：不受限" in result.message
+    assert "商品范围：不受限" in result.message
 
 
 @pytest.mark.asyncio
