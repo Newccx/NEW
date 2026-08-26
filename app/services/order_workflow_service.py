@@ -6,7 +6,7 @@ from typing import Any, Literal
 from app.db.session import execute_query
 from app.policy.engine import TABLE_VIEW_PERMISSION, has_permission
 from app.services.permission_snapshot_service import PermissionSnapshot
-from tests.fixtures.workflow_schema import OrderWorkflowTableMap
+from app.services.order_workflow_schema import OrderWorkflowTableMap
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,11 @@ class OrderWorkflowService:
         normalized_order_no = order_no.strip()
         if not normalized_order_no:
             return self._result("not_found", "请提供有效的订单号", normalized_order_no)
+        if not snapshot.is_super_admin and not any((
+            snapshot.warehouse_ids, snapshot.region_ids,
+            snapshot.customer_ids, snapshot.product_ids,
+        )):
+            return self._result("denied", "无数据访问权限，请联系管理员分配数据范围", normalized_order_no)
 
         order_rows = await execute_query(
             f"SELECT * FROM {self._map.order_table} "

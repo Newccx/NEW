@@ -1,6 +1,6 @@
 """订单审批表映射测试。"""
 
-from tests.fixtures.workflow_schema import OrderWorkflowTableMap
+from app.services.order_workflow_schema import OrderWorkflowTableMap
 
 
 def test_sales_order_workflow_map_has_real_join_columns():

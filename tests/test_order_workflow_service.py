@@ -68,6 +68,24 @@ async def test_denies_order_without_function_permission(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_denies_user_with_no_data_scopes_before_order_lookup(monkeypatch):
+    """非超级管理员没有任何数据范围时，不能先读取订单信息。"""
+    from app.services import order_workflow_service as module
+
+    async def unexpected_query(sql, params):
+        raise AssertionError("空范围用户不得查询订单或审批数据")
+
+    monkeypatch.setattr(module, "execute_query", unexpected_query)
+    result = await module.OrderWorkflowService().get(
+        "DFSDF4444",
+        make_snapshot(warehouse_ids=[], region_ids=[], customer_ids=[], product_ids=[]),
+    )
+
+    assert result.status == "denied"
+    assert result.data is None
+
+
+@pytest.mark.asyncio
 async def test_hides_order_outside_scope(monkeypatch):
     """订单不在客户或仓库范围内时应以拒绝结果隐藏。"""
     from app.services import order_workflow_service as module
