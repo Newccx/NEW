@@ -52,11 +52,12 @@ class BusinessTripService:
         pending_user_id, payload = pending
         if pending_user_id != user_id:
             return BusinessTripResult(status="denied", message="无权确认该差旅申请")
+        # 身份验证后、任何 await 之前消费预览，阻断并发确认重复写入。
+        self._pending.pop(request_id, None)
         try:
             trip_id = await self._insert(payload, user_id)
         except Exception:
             return BusinessTripResult(status="error", message="创建差旅申请失败，请稍后再试")
-        self._pending.pop(request_id, None)
         return BusinessTripResult(
             status="ok", message="内部差旅申请已提交",
             data={"id": trip_id, "status": "submitted", **payload},

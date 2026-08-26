@@ -144,7 +144,10 @@ async def classify_intent(state: AgentState) -> dict:
     request = await planner.classify_capability(
         state["user_input"], state.get("messages"), state.get("context"),
     )
-    if request.capability == "need_input" or request.missing_fields:
+    if (
+        request.capability == "need_input"
+        or (request.missing_fields and not _is_trip_confirmation(state, request))
+    ):
         request_data = request.model_dump()
         request_data["missing_fields"] = request.missing_fields
         return {
@@ -182,6 +185,15 @@ def _capability_request(state: AgentState) -> CapabilityRequest | None:
     except (TypeError, ValueError):
         return None
     return request if request.is_registered else None
+
+
+def _is_trip_confirmation(state: AgentState, request: CapabilityRequest) -> bool:
+    """确认差旅预览时允许只携带确认请求 ID，不重复要求原始字段。"""
+    return (
+        request.capability == "create_business_trip_request"
+        and bool(state.get("confirm"))
+        and bool(state.get("confirmation_request_id"))
+    )
 
 
 async def capability_permission_node(state: AgentState) -> dict:
@@ -274,7 +286,7 @@ async def _dispatch_validated_capability(
     state: AgentState, request: CapabilityRequest,
 ) -> CapabilityResult:
     """仅按注册表分发已校验能力；不会重新理解用户输入或创建 SQL 能力。"""
-    if request.missing_fields:
+    if request.missing_fields and not _is_trip_confirmation(state, request):
         return _unimplemented_capability_result(request, state.get("trace_id"), "请补充必要的业务信息后再试")
 
     definition = registry.get(request.capability)
@@ -895,7 +907,7 @@ def route_after_capability_understanding(state: AgentState) -> str:
     request = _capability_request(state)
     if request is None:
         return route_after_understanding(state)
-    if request.missing_fields:
+    if request.missing_fields and not _is_trip_confirmation(state, request):
         return "need_input_node"
     if len(request.capabilities) > 1:
         return "plan_capabilities"

@@ -1,6 +1,7 @@
 """内部差旅申请预览与确认测试。"""
 
 import pytest
+import asyncio
 
 from app.services.business_trip_service import BusinessTripService
 
@@ -58,3 +59,43 @@ async def test_confirmation_inserts_only_for_same_user(monkeypatch):
     assert confirmed.status == "ok"
     assert confirmed.data["id"] == 51
     assert inserted["user_id"] == 12
+
+
+@pytest.mark.asyncio
+async def test_concurrent_confirmation_consumes_preview_only_once(monkeypatch):
+    """同一预览被并发确认时，只能有一个请求进入插入路径。"""
+    service = BusinessTripService()
+    preview = await service.preview(TRIP_INPUT, user_id=12)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    inserts = 0
+
+    async def slow_insert(payload, user_id):
+        nonlocal inserts
+        inserts += 1
+        started.set()
+        await release.wait()
+        return 52
+
+    monkeypatch.setattr(service, "_insert", slow_insert)
+    first = asyncio.create_task(service.create_confirmed(preview.data["request_id"], user_id=12))
+    await started.wait()
+    second = await service.create_confirmed(preview.data["request_id"], user_id=12)
+    release.set()
+    first_result = await first
+
+    assert first_result.status == "ok"
+    assert second.status == "denied"
+    assert inserts == 1
+
+
+def test_confirmation_only_trip_request_routes_to_trip_node():
+    """确认请求仅携带请求 ID 时不得被必填差旅字段拦截。"""
+    from app.orchestrator.langgraph_flow import route_after_capability_understanding
+
+    state = {
+        "confirm": True,
+        "confirmation_request_id": "preview-1",
+        "capability_request": {"capability": "create_business_trip_request", "entities": {}},
+    }
+    assert route_after_capability_understanding(state) == "business_trip_node"
