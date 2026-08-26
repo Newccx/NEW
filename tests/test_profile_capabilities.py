@@ -1,0 +1,99 @@
+"""个人资料和实时权限能力测试。"""
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.orchestrator.capability_handlers import ProfileCapabilityHandler
+
+
+def snapshot(**overrides):
+    values = {
+        "user_id": 12,
+        "username": "admin5",
+        "real_name": "管理员五",
+        "is_super_admin": False,
+        "roles": ["ROLE_ADMIN"],
+        "permission_codes": ["SALES_ORDER_VIEW"],
+        "warehouse_ids": [5, 6],
+        "region_ids": [3],
+        "customer_ids": [8],
+        "product_ids": [11],
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+@pytest.mark.asyncio
+async def test_admin5_permission_reply_includes_real_scopes(monkeypatch):
+    """受限管理员只能获得实时范围摘要，不能被称为全量权限。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def get_snapshot(user_id):
+        assert user_id == 12
+        return snapshot()
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
+
+    assert result.data["is_super_admin"] is False
+    assert result.data["warehouse_ids"] == [5, 6]
+    assert "全部数据权限" not in result.message
+    assert "仓库范围：5、6" in result.message
+
+
+@pytest.mark.asyncio
+async def test_root_permission_reply_is_unrestricted(monkeypatch):
+    """超级管理员的结构化数据必须明确为不受限。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def get_snapshot(user_id):
+        return snapshot(user_id=user_id, is_super_admin=True, roles=["ROLE_ROOT"], permission_codes=None,
+                        warehouse_ids=[], region_ids=[], customer_ids=[], product_ids=[])
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    result = await ProfileCapabilityHandler().get_my_permissions(user_id=1)
+
+    assert result.data["is_super_admin"] is True
+    assert result.data["permission_codes"] is None
+    assert "超级管理员：是" in result.message
+    assert "数据范围：不受限" in result.message
+
+
+@pytest.mark.asyncio
+async def test_profile_returns_saved_preferred_name(monkeypatch):
+    """身份能力应返回持久保存的称呼及经过验证的身份字段。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def get_snapshot(user_id):
+        return snapshot(user_id=user_id)
+
+    class FakeMemory:
+        async def get_preferred_name(self, user_id):
+            assert user_id == 12
+            return "小王"
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    monkeypatch.setattr(module, "user_memory", FakeMemory())
+    result = await ProfileCapabilityHandler().get_my_profile(user_id=12)
+
+    assert result.data == {"username": "admin5", "real_name": "管理员五", "preferred_name": "小王"}
+
+
+@pytest.mark.asyncio
+async def test_permission_change_is_visible_without_reissuing_jwt(monkeypatch):
+    """每次能力调用重新读取快照，范围变化无需重新签发 JWT。"""
+    from app.orchestrator import capability_handlers as module
+
+    ranges = [[5], [5, 6]]
+
+    async def get_snapshot(user_id):
+        return snapshot(user_id=user_id, warehouse_ids=ranges.pop(0))
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    handler = ProfileCapabilityHandler()
+    first = await handler.get_my_permissions(user_id=12)
+    second = await handler.get_my_permissions(user_id=12)
+
+    assert first.data["warehouse_ids"] == [5]
+    assert second.data["warehouse_ids"] == [5, 6]

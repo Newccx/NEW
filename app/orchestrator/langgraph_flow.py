@@ -233,6 +233,23 @@ async def order_workflow_node(state: AgentState) -> dict:
     return {"result": result.model_dump(), "agent_name": "order_workflow"}
 
 
+async def profile_capability_node(state: AgentState) -> dict:
+    """执行实时个人资料与权限能力。"""
+    request = _capability_request(state)
+    if request is None:
+        return await _unimplemented_capability_node(state, "个人资料能力请求无效，请稍后再试")
+    from app.orchestrator.capability_handlers import profile_capability_handler
+    if request.capability == "get_my_profile":
+        result = await profile_capability_handler.get_my_profile(
+            state.get("user_id", 0), state.get("trace_id"),
+        )
+    else:
+        result = await profile_capability_handler.get_my_permissions(
+            state.get("user_id", 0), state.get("trace_id"),
+        )
+    return {"result": result.model_dump(), "agent_name": "profile_capability"}
+
+
 async def business_trip_node(state: AgentState) -> dict:
     """差旅申请处理器将在 Task 7 接入。"""
     return await _unimplemented_capability_node(state, "内部差旅申请能力暂未接入，请稍后再试")
@@ -260,6 +277,15 @@ async def _dispatch_validated_capability(
             return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程权限信息不完整，请稍后再试")
         from app.orchestrator.capability_handlers import handle_order_workflow
         return await handle_order_workflow(request, snapshot, state.get("trace_id"))
+    if definition.handler in {"profile", "permissions"}:
+        from app.orchestrator.capability_handlers import profile_capability_handler
+        if request.capability == "get_my_profile":
+            return await profile_capability_handler.get_my_profile(
+                state.get("user_id", 0), state.get("trace_id"),
+            )
+        return await profile_capability_handler.get_my_permissions(
+            state.get("user_id", 0), state.get("trace_id"),
+        )
     if definition.handler == "business_trip":
         return _unimplemented_capability_result(request, state.get("trace_id"), "内部差旅申请能力暂未接入，请稍后再试")
 
@@ -862,6 +888,8 @@ def route_after_capability_understanding(state: AgentState) -> str:
     definition = registry.get(request.capability)
     handlers = {
         "order_workflow": "order_workflow_node",
+        "profile": "profile_capability_node",
+        "permissions": "profile_capability_node",
         "business_trip": "business_trip_node",
         "database": "data_node",
         "knowledge": "knowledge_node",
@@ -912,6 +940,7 @@ def build_graph():
     g.add_node("capability_permission", _with_progress("正在校验权限", capability_permission_node))
     g.add_node("need_input_node", _with_progress("正在等待补充信息...", need_input_node))
     g.add_node("order_workflow_node", _with_progress("正在查询订单审批流程", order_workflow_node))
+    g.add_node("profile_capability_node", _with_progress("正在读取实时个人资料", profile_capability_node))
     g.add_node("business_trip_node", _with_progress("正在等待确认", business_trip_node))
     g.add_node("unavailable_capability_node", unavailable_capability_node)
     g.add_node("plan_capabilities", _with_progress("正在按业务能力执行", plan_capabilities_node))
@@ -952,6 +981,7 @@ def build_graph():
             "data_node": "data_node",
             "knowledge_node": "knowledge_node",
             "order_workflow_node": "order_workflow_node",
+            "profile_capability_node": "profile_capability_node",
             "business_trip_node": "business_trip_node",
             "unavailable_capability_node": "unavailable_capability_node",
             "need_input_node": "need_input_node",
@@ -990,7 +1020,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)
