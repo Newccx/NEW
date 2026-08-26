@@ -125,6 +125,8 @@ async def natural_language_query_stream(
     _: None = Depends(check_rate_limit),
     session_id: str = "",
     intent: str = "",
+    confirm: bool = False,
+    request_id: str = "",
 ):
     """SSE 流式查询 — 分阶段实时输出查询进度，最后返回结果
 
@@ -181,6 +183,8 @@ async def natural_language_query_stream(
                     progress_callback=progress,
                     stream_callback=token_stream,
                     user_info=user_info,
+                    confirm=confirm,
+                    confirmation_request_id=request_id,
                 )
                 # 持久化：保存助手回复（数据用标准 Markdown 表格，与 POST /query 一致）
                 try:

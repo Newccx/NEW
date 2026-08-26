@@ -2,6 +2,7 @@
 
 from app.orchestrator.capability_schema import CapabilityRequest, CapabilityResult
 from app.memory.user_memory import user_memory
+from app.services.business_trip_service import business_trip_service
 from app.services.order_workflow_service import order_workflow_service
 from app.services.permission_snapshot_service import PermissionSnapshot, permission_snapshot_service
 
@@ -99,4 +100,19 @@ async def handle_order_workflow(
     return CapabilityResult(
         status=result.status, capability=request.capability, message=result.message,
         data=data, trace_id=trace_id,
+    )
+
+
+async def handle_business_trip(
+    request: CapabilityRequest, user_id: int, trace_id: str | None,
+    confirm: bool = False, request_id: str = "",
+) -> CapabilityResult:
+    """预览差旅申请；仅确认标记和同用户请求 ID 同时存在时才创建。"""
+    if confirm:
+        result = await business_trip_service.create_confirmed(request_id, user_id)
+    else:
+        result = await business_trip_service.preview(request.entities, user_id)
+    return CapabilityResult(
+        status=result.status, capability=request.capability, message=result.message,
+        data=result.data, trace_id=trace_id,
     )

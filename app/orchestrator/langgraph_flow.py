@@ -62,6 +62,8 @@ class AgentState(TypedDict, total=False):
     user_permissions: dict   # 数据范围权限（ABAC）
     user_info: dict          # 用户完整信息（roles/is_super_admin，供 RBAC 判定）
     permission_snapshot: Any # 能力执行时读取的实时权限快照
+    confirm: bool            # 二次确认标记
+    confirmation_request_id: str # 待确认差旅预览请求 ID
     requires_planning: bool  # 是否走多任务规划路径
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
@@ -251,8 +253,16 @@ async def profile_capability_node(state: AgentState) -> dict:
 
 
 async def business_trip_node(state: AgentState) -> dict:
-    """差旅申请处理器将在 Task 7 接入。"""
-    return await _unimplemented_capability_node(state, "内部差旅申请能力暂未接入，请稍后再试")
+    """预览或确认内部差旅申请。"""
+    request = _capability_request(state)
+    if request is None:
+        return await _unimplemented_capability_node(state, "内部差旅申请请求无效，请稍后再试")
+    from app.orchestrator.capability_handlers import handle_business_trip
+    result = await handle_business_trip(
+        request, state.get("user_id", 0), state.get("trace_id"),
+        bool(state.get("confirm")), str(state.get("confirmation_request_id") or ""),
+    )
+    return {"result": result.model_dump(), "agent_name": "business_trip"}
 
 
 async def unavailable_capability_node(state: AgentState) -> dict:
@@ -287,7 +297,11 @@ async def _dispatch_validated_capability(
             state.get("user_id", 0), state.get("trace_id"),
         )
     if definition.handler == "business_trip":
-        return _unimplemented_capability_result(request, state.get("trace_id"), "内部差旅申请能力暂未接入，请稍后再试")
+        from app.orchestrator.capability_handlers import handle_business_trip
+        return await handle_business_trip(
+            request, state.get("user_id", 0), state.get("trace_id"),
+            bool(state.get("confirm")), str(state.get("confirmation_request_id") or ""),
+        )
 
     # 通用数据与知识能力保留既有安全 Agent；其余登记能力待对应任务接入处理器。
     child_state = dict(state)

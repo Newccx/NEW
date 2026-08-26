@@ -74,6 +74,8 @@ class Orchestrator:
         progress_callback: Callable | None = None,
         stream_callback: Callable | None = None,
         user_info: dict | None = None,
+        confirm: bool = False,
+        confirmation_request_id: str = "",
     ) -> dict:
         """处理用户请求（基于 LangGraph 图执行）
 
@@ -113,6 +115,8 @@ class Orchestrator:
             "user_info": user_info or {},
             "progress_callback": progress_callback,
             "stream_callback": stream_callback,
+            "confirm": confirm,
+            "confirmation_request_id": confirmation_request_id,
         }
 
         try:
