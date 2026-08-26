@@ -61,6 +61,7 @@ class AgentState(TypedDict, total=False):
     error: str
     user_permissions: dict   # 数据范围权限（ABAC）
     user_info: dict          # 用户完整信息（roles/is_super_admin，供 RBAC 判定）
+    permission_snapshot: Any # 能力执行时读取的实时权限快照
     requires_planning: bool  # 是否走多任务规划路径
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
@@ -199,7 +200,8 @@ async def capability_permission_node(state: AgentState) -> dict:
             "perm_codes": snapshot.permission_codes},
         "user_info": {"user_id": snapshot.user_id, "username": snapshot.username,
             "real_name": snapshot.real_name, "is_super_admin": snapshot.is_super_admin,
-            "roles": snapshot.roles}}
+            "roles": snapshot.roles},
+        "permission_snapshot": snapshot}
 
 
 async def _unimplemented_capability_node(state: AgentState, message: str) -> dict:
@@ -221,8 +223,14 @@ def _unimplemented_capability_result(
 
 
 async def order_workflow_node(state: AgentState) -> dict:
-    """订单审批流程专用处理器将在 Task 5 接入。"""
-    return await _unimplemented_capability_node(state, "订单审批流程查询能力暂未接入，请稍后再试")
+    """执行订单审批流程专用查询。"""
+    request = _capability_request(state)
+    snapshot = state.get("permission_snapshot")
+    if request is None or snapshot is None:
+        return await _unimplemented_capability_node(state, "订单审批流程权限信息不完整，请稍后再试")
+    from app.orchestrator.capability_handlers import handle_order_workflow
+    result = await handle_order_workflow(request, snapshot, state.get("trace_id"))
+    return {"result": result.model_dump(), "agent_name": "order_workflow"}
 
 
 async def business_trip_node(state: AgentState) -> dict:
@@ -247,7 +255,11 @@ async def _dispatch_validated_capability(
         return _unimplemented_capability_result(request, state.get("trace_id"), "该业务能力未登记，请补充需求后再试")
 
     if definition.handler == "order_workflow":
-        return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程查询能力暂未接入，请稍后再试")
+        snapshot = state.get("permission_snapshot")
+        if snapshot is None:
+            return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程权限信息不完整，请稍后再试")
+        from app.orchestrator.capability_handlers import handle_order_workflow
+        return await handle_order_workflow(request, snapshot, state.get("trace_id"))
     if definition.handler == "business_trip":
         return _unimplemented_capability_result(request, state.get("trace_id"), "内部差旅申请能力暂未接入，请稍后再试")
 
