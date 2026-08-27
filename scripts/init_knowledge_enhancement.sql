@@ -84,6 +84,14 @@ SET @sql := IF(@col = 0,
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- (6) knowledge_chunks 幂等加列：父子分块
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'knowledge_chunks' AND COLUMN_NAME = 'parent_chunk_index');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE knowledge_chunks ADD COLUMN parent_chunk_index INT NOT NULL DEFAULT -1 COMMENT ''父块 chunk_index，-1=顶层'' AFTER chunk_index',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- (5) 知识库图片表
 CREATE TABLE IF NOT EXISTS knowledge_images (
     id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '主键',

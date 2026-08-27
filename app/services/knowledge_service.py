@@ -320,6 +320,18 @@ def chunk_parent_child(content: str, parent_size: int = 1000, child_size: int = 
     return result
 
 
+def _build_chunk_rows(content: str, chunk_size: int, chunk_method: str) -> list[dict]:
+    """把文本切块统一归一为 list[dict]（每项含 chunk_index/parent_chunk_index/content/to_index）。
+
+    - parent_child：走父子分块，父块 to_index=False，子块 to_index=True。
+    - 其它方式：普通分块，全部 to_index=True、parent_chunk_index=-1。
+    """
+    if chunk_method == "parent_child":
+        return chunk_parent_child(content, parent_size=chunk_size, child_size=max(200, chunk_size // 3))
+    texts = chunk_text(content, chunk_size, chunk_method)
+    return [{"chunk_index": i, "parent_chunk_index": -1, "content": t, "to_index": True} for i, t in enumerate(texts)]
+
+
 # ─────────────────────── 知识库 ───────────────────────
 
 
@@ -431,13 +443,26 @@ async def delete_base(tenant_id: int, kb_id: int) -> bool:
 # ─────────────────────── 文档 ───────────────────────
 
 
-async def _index_doc_chunks(tenant_id: int, kb_id: int, doc_id: int, title: str, category: str, chunks: list[str]) -> None:
-    """逐块向量化 + upsert Milvus，成功标记 indexed，失败标记 failed 并记 index_error。"""
+async def _index_doc_chunks(tenant_id: int, kb_id: int, doc_id: int, title: str, category: str, chunks: list[dict]) -> None:
+    """逐块向量化 + upsert Milvus，成功标记 indexed，失败标记 failed 并记 index_error。
+
+    chunks 为 _build_chunk_rows 的归一结果：to_index=False 的父块跳过向量化，
+    直接标记 indexed；to_index=True 的块走向量化 + upsert（vector_id 用全局 chunk_index）。
+    """
     failed = 0
-    for i, chunk in enumerate(chunks):
-        vector_id = f"doc:{tenant_id}:{doc_id}:{i}"
+    for c in chunks:
+        ci = c["chunk_index"]
+        content = c["content"]
+        if c["to_index"] is False:
+            # 父块不入向量库，直接标记为已索引
+            await _execute_write(
+                "UPDATE knowledge_chunks SET index_status = 'indexed', index_error = '' WHERE doc_id = :doc_id AND chunk_index = :ci",
+                {"doc_id": doc_id, "ci": ci},
+            )
+            continue
+        vector_id = f"doc:{tenant_id}:{doc_id}:{ci}"
         try:
-            vector = await get_embedding(chunk, settings.milvus_dim)
+            vector = await get_embedding(content, settings.milvus_dim)
             if not _ensure_collection():
                 raise RuntimeError("Milvus 集合不可用")
             client = _get_milvus()
@@ -449,10 +474,10 @@ async def _index_doc_chunks(tenant_id: int, kb_id: int, doc_id: int, title: str,
                     "kb_id": kb_id,
                     "source_type": "doc",
                     "source_id": doc_id,
-                    "chunk_index": i,
+                    "chunk_index": ci,
                     "vector": vector,
                     "title": _safe(title, 512),
-                    "content": _safe(chunk, 8192),
+                    "content": _safe(content, 8192),
                     "answer": "",
                     "category": _safe(category, 64),
                     "is_active": True,
@@ -460,14 +485,14 @@ async def _index_doc_chunks(tenant_id: int, kb_id: int, doc_id: int, title: str,
             )
             await _execute_write(
                 "UPDATE knowledge_chunks SET index_status = 'indexed', index_error = '', vector_id = :vid WHERE doc_id = :doc_id AND chunk_index = :ci",
-                {"vid": vector_id, "doc_id": doc_id, "ci": i},
+                {"vid": vector_id, "doc_id": doc_id, "ci": ci},
             )
         except Exception as e:
             failed += 1
-            logger.warning(f"文档切片向量化失败（doc={doc_id} chunk={i}）: {e}")
+            logger.warning(f"文档切片向量化失败（doc={doc_id} chunk={ci}）: {e}")
             await _execute_write(
                 "UPDATE knowledge_chunks SET index_status = 'failed', index_error = :err WHERE doc_id = :doc_id AND chunk_index = :ci",
-                {"err": str(e)[:500], "doc_id": doc_id, "ci": i},
+                {"err": str(e)[:500], "doc_id": doc_id, "ci": ci},
             )
 
     if failed == 0:
@@ -531,15 +556,16 @@ async def create_document(tenant_id: int, kb_id: int, title: str, content: str, 
          "chunk_method": chunk_method, "created_by": created_by},
     )
 
-    chunks = chunk_text(content, settings.knowledge_chunk_size)
-    for i, chunk in enumerate(chunks):
+    chunks = _build_chunk_rows(content, settings.knowledge_chunk_size, chunk_method)
+    for c in chunks:
         await _insert_get_id(
             """
-            INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, content, content_hash, index_status)
-            VALUES (:tid, :kid, :doc_id, :ci, :content, :chash, 'pending')
+            INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, parent_chunk_index, content, content_hash, index_status)
+            VALUES (:tid, :kid, :doc_id, :ci, :pci, :content, :chash, 'pending')
             """,
-            {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": i,
-             "content": chunk, "chash": hashlib.sha256(chunk.encode("utf-8")).hexdigest()},
+            {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": c["chunk_index"],
+             "pci": c["parent_chunk_index"], "content": c["content"],
+             "chash": hashlib.sha256(c["content"].encode("utf-8")).hexdigest()},
         )
 
     await _execute_write(
@@ -600,15 +626,17 @@ async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, c
         # 原文变更 → 删旧切片 + 向量，重切块重索引
         await _delete_milvus_by_filter(f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'doc' and source_id == {doc_id}")
         await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id", params)
-        chunks = chunk_text(content, settings.knowledge_chunk_size)
-        for i, chunk in enumerate(chunks):
+        chunk_method = doc.get("chunk_method") or "paragraph"
+        chunks = _build_chunk_rows(content, settings.knowledge_chunk_size, chunk_method)
+        for c in chunks:
             await _insert_get_id(
                 """
-                INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, content, content_hash, index_status)
-                VALUES (:tid, :kid, :doc_id, :ci, :content, :chash, 'pending')
+                INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, parent_chunk_index, content, content_hash, index_status)
+                VALUES (:tid, :kid, :doc_id, :ci, :pci, :content, :chash, 'pending')
                 """,
-                {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": i,
-                 "content": chunk, "chash": hashlib.sha256(chunk.encode("utf-8")).hexdigest()},
+                {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": c["chunk_index"],
+                 "pci": c["parent_chunk_index"], "content": c["content"],
+                 "chash": hashlib.sha256(c["content"].encode("utf-8")).hexdigest()},
             )
         await _execute_write(
             "UPDATE knowledge_documents SET index_status = 'indexing' WHERE id = :doc_id AND tenant_id = :tid",
@@ -642,7 +670,8 @@ async def reindex_document(tenant_id: int, kb_id: int, doc_id: int) -> bool:
     doc = await get_document(tenant_id, kb_id, doc_id)
     if doc is None:
         return False
-    chunks = chunk_text(doc.get("content") or "", settings.knowledge_chunk_size)
+    chunk_method = doc.get("chunk_method") or "paragraph"
+    chunks = _build_chunk_rows(doc.get("content") or "", settings.knowledge_chunk_size, chunk_method)
     if not chunks:
         await _execute_write(
             "UPDATE knowledge_documents SET index_status = 'failed', index_error = '正文为空' WHERE id = :doc_id AND tenant_id = :tid",
@@ -651,14 +680,15 @@ async def reindex_document(tenant_id: int, kb_id: int, doc_id: int) -> bool:
         return True
     await _delete_milvus_by_filter(f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'doc' and source_id == {doc_id}")
     await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id", {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id})
-    for i, chunk in enumerate(chunks):
+    for c in chunks:
         await _insert_get_id(
             """
-            INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, content, content_hash, index_status)
-            VALUES (:tid, :kid, :doc_id, :ci, :content, :chash, 'pending')
+            INSERT INTO knowledge_chunks (tenant_id, kb_id, doc_id, chunk_index, parent_chunk_index, content, content_hash, index_status)
+            VALUES (:tid, :kid, :doc_id, :ci, :pci, :content, :chash, 'pending')
             """,
-            {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": i,
-             "content": chunk, "chash": hashlib.sha256(chunk.encode("utf-8")).hexdigest()},
+            {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id, "ci": c["chunk_index"],
+             "pci": c["parent_chunk_index"], "content": c["content"],
+             "chash": hashlib.sha256(c["content"].encode("utf-8")).hexdigest()},
         )
     await _execute_write("UPDATE knowledge_documents SET index_status = 'indexing' WHERE id = :doc_id AND tenant_id = :tid", {"doc_id": doc_id, "tid": tenant_id})
     await _index_doc_chunks(tenant_id, kb_id, doc_id, doc.get("title", ""), doc.get("category", ""), chunks)
