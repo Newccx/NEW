@@ -701,6 +701,7 @@ async def knowledge_page():
         <div class="kb-switch">
             <select id="kbSelect"><option value="">加载中...</option></select>
         </div>
+        <button class="btn sm" style="height:32px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);color:#fff" onclick="openBaseModal(0)">＋ 新建知识库</button>
         <a href="/">↩ 返回聊天</a>
     </div>
 </div>
@@ -764,7 +765,14 @@ async def knowledge_page():
                 <div class="stat"><div class="n" id="statImages">0</div><div class="l">图片素材</div></div>
             </div>
             <div class="card">
-                <div class="card-head"><div><span class="t">基本信息</span></div></div>
+                <div class="card-head">
+                    <div><span class="t">基本信息</span></div>
+                    <div class="row-actions">
+                        <button class="btn text sm" onclick="openBaseModal(kbId)">编辑</button>
+                        <button class="btn text sm" id="baseToggleBtn" onclick="toggleBase()">停用</button>
+                        <button class="btn text sm" style="color:var(--danger)" onclick="deleteBase()">删除</button>
+                    </div>
+                </div>
                 <div style="padding:6px 20px 16px">
                     <div class="desc-list">
                         <div class="desc-row"><span class="k">知识库名称</span><span class="v" id="baseName">-</span></div>
@@ -854,6 +862,21 @@ async def knowledge_page():
     </div>
 </div>
 
+<!-- 新建/编辑知识库弹窗 -->
+<div class="mask" id="baseMask">
+    <div class="modal" style="width:480px">
+        <div class="modal-head"><div class="t" id="baseMaskTitle">新建知识库</div><div class="x" onclick="closeModal('baseMask')">×</div></div>
+        <div class="modal-body">
+            <div class="field"><label>知识库名称</label><input id="baseNameInput" placeholder="请输入知识库名称"></div>
+            <div class="field"><label>描述</label><textarea id="baseDescInput" placeholder="请输入描述（可选）" style="min-height:100px"></textarea></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('baseMask')">取消</button>
+            <button class="btn" onclick="saveBase()">保存</button>
+        </div>
+    </div>
+</div>
+
 <!-- 上传图片弹窗 -->
 <div class="mask" id="imgUploadMask">
     <div class="modal">
@@ -920,7 +943,7 @@ async def knowledge_page():
     let collapsedSet = new Set();
     let docsCache = null, faqsCache = null, imagesCache = null;
     let batchFiles = [];
-    let editingDocId = 0, editingFaqId = 0, editingFolderId = 0;
+    let editingDocId = 0, editingFaqId = 0, editingFolderId = 0, editingBaseId = 0;
 
     const METHOD_LABELS = { paragraph: '按段落', fixed: '固定长度', markdown: 'Markdown 标题', parent_child: '父子分块' };
     const FILETYPE_LABELS = { md: 'Markdown', markdown: 'Markdown', txt: '文本', pdf: 'PDF', docx: 'Word', doc: 'Word', html: 'HTML' };
@@ -995,6 +1018,79 @@ async def knowledge_page():
         try { await loadFolders(); } catch (err) { toast('加载文件夹失败：' + err.message); }
         refresh();
     });
+
+    // ── 知识库管理 ──
+    function openBaseModal(id) {
+        editingBaseId = id || 0;
+        const b = id ? (bases.find(x => Number(x.id) === Number(id)) || {}) : {};
+        document.getElementById('baseMaskTitle').textContent = id ? '编辑知识库' : '新建知识库';
+        document.getElementById('baseNameInput').value = b.name || '';
+        document.getElementById('baseDescInput').value = b.description || '';
+        openModal('baseMask');
+    }
+    async function saveBase() {
+        const name = document.getElementById('baseNameInput').value.trim();
+        const description = document.getElementById('baseDescInput').value.trim();
+        if (!name) return toast('知识库名称不能为空');
+        const body = { name: name, description: description };
+        if (editingBaseId) {
+            await api('/bases/' + editingBaseId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        } else {
+            const r = await api('/bases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const newId = r.id || r.base_id || null;
+            if (newId != null) kbId = newId;
+        }
+        closeModal('baseMask');
+        toast(editingBaseId ? '知识库已更新' : '知识库已创建');
+        await loadBases();
+        if (!editingBaseId) {
+            currentFolderId = 0; docsCache = faqsCache = imagesCache = null;
+            try { await loadFolders(); } catch (e) { toast('加载文件夹失败：' + e.message); }
+            refresh();
+        } else if (currentTab === 'settings') {
+            loadSettings();
+        }
+        editingBaseId = 0;
+    }
+    async function toggleBase() {
+        if (!kbId) return;
+        const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
+        const next = b.status === 'active' ? 'disabled' : 'active';
+        await api('/bases/' + kbId + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: next }) });
+        toast('知识库状态已更新');
+        await loadBases();
+        refresh();
+    }
+    async function deleteBase() {
+        if (!kbId) return;
+        if (!confirm('确定删除该知识库？此操作不可恢复。')) return;
+        await api('/bases/' + kbId, { method: 'DELETE' });
+        toast('知识库已删除');
+        kbId = null;
+        folders = []; currentFolderId = 0;
+        docsCache = faqsCache = imagesCache = null;
+        await loadBases();
+        if (kbId) {
+            try { await loadFolders(); } catch (e) { toast('加载文件夹失败：' + e.message); }
+            refresh();
+        } else {
+            renderFolderTree();
+            updateFolderLabel();
+            document.getElementById('docsPanel').innerHTML = '<div class="empty">暂无文档</div>';
+            document.getElementById('faqsPanel').innerHTML = '<div class="empty">暂无 FAQ</div>';
+            document.getElementById('imgGrid').innerHTML = '<div class="empty">暂无图片</div>';
+            document.getElementById('statDocs').textContent = 0;
+            document.getElementById('statChunks').textContent = 0;
+            document.getElementById('statFaqs').textContent = 0;
+            document.getElementById('statImages').textContent = 0;
+        }
+    }
+    async function toggleDoc(id, status) {
+        await api('/bases/' + kbId + '/docs/' + id + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: status === 'active' ? 'disabled' : 'active' }) });
+        toast('文档状态已更新');
+        docsCache = null;
+        loadDocs();
+    }
 
     // ── Tab ──
     function switchTab(tab) {
@@ -1092,6 +1188,7 @@ async def knowledge_page():
             '<td><div class="row-actions">' +
             '<button class="btn text sm" onclick="previewDoc(' + d.id + ')">预览</button>' +
             '<button class="btn text sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
+            '<button class="btn text sm" onclick="toggleDoc(' + d.id + ',\'' + d.status + '\')">' + (d.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
             '</div></td></tr>').join('');
@@ -1415,6 +1512,8 @@ async def knowledge_page():
         document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
         document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
         document.getElementById('baseStatus').innerHTML = statusTag(b.status);
+        const tbtn = document.getElementById('baseToggleBtn');
+        if (tbtn) tbtn.textContent = b.status === 'active' ? '停用' : '启用';
     }
 
     (async function init() {

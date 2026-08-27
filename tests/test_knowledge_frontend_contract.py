@@ -77,3 +77,25 @@ def test_edit_state_chunk_method_disabled():
     src = _page_src()
     assert "docChunkMethod').disabled" in src, "编辑态应禁用分块方式下拉"
     assert "创建时确定" in src, "应有「创建时确定」提示文案"
+
+
+# ── 知识库管理 CRUD 与文档启停（恢复完整管理） ──
+
+
+def test_base_crud_functions_present():
+    """5 个管理函数名均存在于 HTML 源码"""
+    src = _page_src()
+    for fn in ("openBaseModal", "saveBase", "toggleBase", "deleteBase", "toggleDoc"):
+        assert fn in src, f"缺少函数 {fn}"
+
+
+def test_create_base_entry_present():
+    """header 存在「新建知识库」入口"""
+    src = _page_src()
+    assert "新建知识库" in src, "缺少「新建知识库」入口"
+
+
+def test_base_edit_entry_present():
+    """设置页「基本信息」卡片头存在编辑入口"""
+    src = _page_src()
+    assert "openBaseModal(kbId)" in src, "缺少设置页编辑知识库入口"
