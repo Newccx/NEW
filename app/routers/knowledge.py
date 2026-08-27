@@ -48,6 +48,19 @@ class DocCreate(BaseModel):
     chunk_method: str = "paragraph"
 
 
+class BatchDocItem(BaseModel):
+    file_name: str
+    content: str
+    category: str = ""
+    folder_id: int = 0
+    chunk_method: str = "paragraph"
+    chunk_size: int = 0  # 0 = 用 settings 默认
+
+
+class BatchUploadBody(BaseModel):
+    files: list[BatchDocItem]
+
+
 class DocUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
@@ -209,6 +222,29 @@ async def upload_document(kb_id: int, file: UploadFile = File(...),
         return {"status": "ok", **result}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/bases/{kb_id}/docs/upload-batch")
+async def upload_documents_batch(kb_id: int, body: BatchUploadBody,
+                                 user_info: dict = Depends(require_knowledge_admin)):
+    # 逐条入库：单条失败记入结果，不中断其余文件
+    results = []
+    for item in body.files:
+        filename = item.file_name or ""
+        ext = os.path.splitext(filename)[1].lower().lstrip(".")
+        title = os.path.splitext(filename)[0] or "未命名文档"
+        try:
+            result = await knowledge_service.create_document(
+                user_info["tenant_id"], kb_id, title, item.content,
+                item.category, "", source_type="upload", file_name=filename,
+                created_by=user_info.get("user_id"), folder_id=item.folder_id,
+                file_type=ext, chunk_method=item.chunk_method,
+                chunk_size=item.chunk_size or None,
+            )
+            results.append({"file_name": filename, "doc_id": result.get("doc_id"), "ok": True, "error": ""})
+        except ValueError as e:
+            results.append({"file_name": filename, "doc_id": None, "ok": False, "error": str(e)})
+    return {"status": "ok", "results": results}
 
 
 @router.get("/bases/{kb_id}/docs/{doc_id}")

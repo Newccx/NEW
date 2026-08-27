@@ -614,12 +614,14 @@ async def list_documents(tenant_id: int, kb_id: int, page: int = 1, page_size: i
 
 async def create_document(tenant_id: int, kb_id: int, title: str, content: str, category: str = "",
                           tags: str = "", source_type: str = "text", file_name: str = "", created_by=None,
-                          folder_id: int = 0, file_type: str = "", chunk_method: str = "paragraph") -> dict:
+                          folder_id: int = 0, file_type: str = "", chunk_method: str = "paragraph",
+                          chunk_size: int | None = None) -> dict:
     title = (title or "").strip()
     if not title or not content:
         raise ValueError("文档标题与正文不能为空")
     if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
         raise ValueError("所属文件夹不存在")
+    use_chunk_size = chunk_size or settings.knowledge_chunk_size
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     doc_id = await _insert_get_id(
         """
@@ -630,11 +632,11 @@ async def create_document(tenant_id: int, kb_id: int, title: str, content: str, 
         """,
         {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "title": title, "st": source_type,
          "file_type": file_type, "fn": file_name, "content": content, "chash": content_hash,
-         "category": category or "", "tags": tags or "", "chunk_size": settings.knowledge_chunk_size,
+         "category": category or "", "tags": tags or "", "chunk_size": use_chunk_size,
          "chunk_method": chunk_method, "created_by": created_by},
     )
 
-    chunks = _build_chunk_rows(content, settings.knowledge_chunk_size, chunk_method)
+    chunks = _build_chunk_rows(content, use_chunk_size, chunk_method)
     for c in chunks:
         await _insert_get_id(
             """
