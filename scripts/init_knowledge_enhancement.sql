@@ -92,6 +92,22 @@ SET @sql := IF(@col = 0,
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- (7) knowledge_bases 幂等加列：更新人
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'knowledge_bases' AND COLUMN_NAME = 'updated_by');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE knowledge_bases ADD COLUMN updated_by BIGINT UNSIGNED NULL COMMENT ''更新人ID'' AFTER created_by',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- (8) faq_pairs 幂等加列：更新人
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'faq_pairs' AND COLUMN_NAME = 'updated_by');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE faq_pairs ADD COLUMN updated_by BIGINT UNSIGNED NULL COMMENT ''更新人ID'' AFTER created_by',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
 -- (5) 知识库图片表
 CREATE TABLE IF NOT EXISTS knowledge_images (
     id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '主键',

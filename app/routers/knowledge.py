@@ -140,7 +140,7 @@ async def get_base(kb_id: int, user_info: dict = Depends(require_knowledge_admin
 
 @router.put("/bases/{kb_id}")
 async def update_base(kb_id: int, body: BaseUpdate, user_info: dict = Depends(require_knowledge_admin)):
-    base = await knowledge_service.update_base(user_info["tenant_id"], kb_id, body.name, body.description)
+    base = await knowledge_service.update_base(user_info["tenant_id"], kb_id, body.name, body.description, updated_by=user_info.get("user_id"))
     if base is None:
         raise HTTPException(status_code=404, detail="知识库不存在")
     return {"status": "ok", "base": base}
@@ -332,7 +332,8 @@ async def get_faq(kb_id: int, faq_id: int, user_info: dict = Depends(require_kno
 async def update_faq(kb_id: int, faq_id: int, body: FaqUpdate, user_info: dict = Depends(require_knowledge_admin)):
     try:
         faq = await knowledge_service.update_faq(
-            user_info["tenant_id"], kb_id, faq_id, body.question, body.answer, body.category, body.aliases, body.folder_id
+            user_info["tenant_id"], kb_id, faq_id, body.question, body.answer, body.category, body.aliases, body.folder_id,
+            updated_by=user_info.get("user_id"),
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

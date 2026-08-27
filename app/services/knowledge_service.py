@@ -417,9 +417,15 @@ async def list_bases(tenant_id: int) -> list[dict]:
     rows = await _execute_read(
         """
         SELECT b.id, b.name, b.description, b.status, b.embedding_model, b.created_at, b.updated_at,
+               b.created_by, b.updated_by,
+               COALESCE(cu.real_name, '') AS created_by_name,
+               COALESCE(uu.real_name, '') AS updated_by_name,
                (SELECT COUNT(*) FROM knowledge_documents d WHERE d.kb_id = b.id AND d.tenant_id = b.tenant_id) AS doc_count,
-               (SELECT COUNT(*) FROM faq_pairs f WHERE f.kb_id = b.id AND f.tenant_id = b.tenant_id) AS faq_count
+               (SELECT COUNT(*) FROM faq_pairs f WHERE f.kb_id = b.id AND f.tenant_id = b.tenant_id) AS faq_count,
+               (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.kb_id = b.id AND c.tenant_id = b.tenant_id) AS chunk_count
         FROM knowledge_bases b
+        LEFT JOIN sys_user cu ON cu.id = b.created_by
+        LEFT JOIN sys_user uu ON uu.id = b.updated_by
         WHERE b.tenant_id = :tid
         ORDER BY b.created_at DESC, b.id DESC
         """,
@@ -428,6 +434,7 @@ async def list_bases(tenant_id: int) -> list[dict]:
     for r in rows:
         r["doc_count"] = int(r.get("doc_count") or 0)
         r["faq_count"] = int(r.get("faq_count") or 0)
+        r["chunk_count"] = int(r.get("chunk_count") or 0)
     return rows
 
 
@@ -443,8 +450,8 @@ async def create_base(tenant_id: int, name: str, description: str = "", created_
         raise ValueError("同名知识库已存在")
     kb_id = await _insert_get_id(
         """
-        INSERT INTO knowledge_bases (tenant_id, name, description, status, embedding_model, created_by)
-        VALUES (:tid, :name, :desc, 'active', :model, :created_by)
+        INSERT INTO knowledge_bases (tenant_id, name, description, status, embedding_model, created_by, updated_by)
+        VALUES (:tid, :name, :desc, 'active', :model, :created_by, :created_by)
         """,
         {"tid": tenant_id, "name": name, "desc": description or "",
          "model": settings.embedding_model, "created_by": created_by},
@@ -460,7 +467,7 @@ async def get_base(tenant_id: int, kb_id: int) -> dict | None:
     return rows[0] if rows else None
 
 
-async def update_base(tenant_id: int, kb_id: int, name=None, description=None) -> dict | None:
+async def update_base(tenant_id: int, kb_id: int, name=None, description=None, updated_by=None) -> dict | None:
     base = await get_base(tenant_id, kb_id)
     if base is None:
         return None
@@ -471,6 +478,9 @@ async def update_base(tenant_id: int, kb_id: int, name=None, description=None) -
     if description is not None:
         sets.append("description = :desc")
         params["desc"] = description
+    if updated_by is not None:
+        sets.append("updated_by = :updated_by")
+        params["updated_by"] = updated_by
     if sets:
         await _execute_write(
             f"UPDATE knowledge_bases SET {', '.join(sets)} WHERE tenant_id = :tid AND id = :kid",
@@ -587,28 +597,35 @@ async def _index_doc_chunks(tenant_id: int, kb_id: int, doc_id: int, title: str,
 
 async def list_documents(tenant_id: int, kb_id: int, page: int = 1, page_size: int = 20,
                          status: str | None = None, category: str | None = None, keyword: str | None = None) -> dict:
-    cond = "tenant_id = :tid AND kb_id = :kid"
+    cond = "d.tenant_id = :tid AND d.kb_id = :kid"
     params = {"tid": tenant_id, "kid": kb_id}
     if status:
-        cond += " AND status = :status"
+        cond += " AND d.status = :status"
         params["status"] = status
     if category:
-        cond += " AND category = :category"
+        cond += " AND d.category = :category"
         params["category"] = category
     if keyword:
-        cond += " AND title LIKE :kw"
+        cond += " AND d.title LIKE :kw"
         params["kw"] = f"%{keyword}%"
 
-    total = int((await _execute_read(f"SELECT COUNT(*) AS c FROM knowledge_documents WHERE {cond}", params))[0]["c"])
+    total = int((await _execute_read(f"SELECT COUNT(*) AS c FROM knowledge_documents d WHERE {cond}", params))[0]["c"])
     offset = (page - 1) * page_size
     items = await _execute_read(
         f"""
-        SELECT id, kb_id, title, source_type, file_name, category, tags, status, index_status, created_at, updated_at
-        FROM knowledge_documents WHERE {cond}
-        ORDER BY id DESC LIMIT :limit OFFSET :offset
+        SELECT d.id, d.kb_id, d.title, d.source_type, d.file_name, d.category, d.tags, d.status, d.index_status,
+               d.created_at, d.updated_at, d.folder_id, d.file_type, d.chunk_method, d.chunk_size, d.updated_by,
+               COALESCE(uu.real_name, '') AS updated_by_name,
+               (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.doc_id = d.id AND c.tenant_id = d.tenant_id) AS chunk_count
+        FROM knowledge_documents d
+        LEFT JOIN sys_user uu ON uu.id = d.updated_by
+        WHERE {cond}
+        ORDER BY d.id DESC LIMIT :limit OFFSET :offset
         """,
         {**params, "limit": page_size, "offset": offset},
     )
+    for r in items:
+        r["chunk_count"] = int(r.get("chunk_count") or 0)
     return {"total": total, "items": items}
 
 
@@ -844,21 +861,25 @@ async def _index_faq(tenant_id: int, kb_id: int, faq_id: int, question: str, ans
 
 async def list_faqs(tenant_id: int, kb_id: int, page: int = 1, page_size: int = 20,
                     status: str | None = None, keyword: str | None = None) -> dict:
-    cond = "tenant_id = :tid AND kb_id = :kid"
+    cond = "f.tenant_id = :tid AND f.kb_id = :kid"
     params = {"tid": tenant_id, "kid": kb_id}
     if status:
-        cond += " AND status = :status"
+        cond += " AND f.status = :status"
         params["status"] = status
     if keyword:
-        cond += " AND question LIKE :kw"
+        cond += " AND f.question LIKE :kw"
         params["kw"] = f"%{keyword}%"
-    total = int((await _execute_read(f"SELECT COUNT(*) AS c FROM faq_pairs WHERE {cond}", params))[0]["c"])
+    total = int((await _execute_read(f"SELECT COUNT(*) AS c FROM faq_pairs f WHERE {cond}", params))[0]["c"])
     offset = (page - 1) * page_size
     items = await _execute_read(
         f"""
         SELECT f.id, f.kb_id, f.question, f.answer, f.category, f.hit_count, f.status, f.index_status, f.updated_at,
+               f.folder_id, f.updated_by,
+               COALESCE(uu.real_name, '') AS updated_by_name,
                (SELECT COUNT(*) FROM faq_aliases a WHERE a.faq_id = f.id) AS alias_count
-        FROM faq_pairs f WHERE {cond}
+        FROM faq_pairs f
+        LEFT JOIN sys_user uu ON uu.id = f.updated_by
+        WHERE {cond}
         ORDER BY f.id DESC LIMIT :limit OFFSET :offset
         """,
         {**params, "limit": page_size, "offset": offset},
@@ -926,7 +947,7 @@ async def get_faq(tenant_id: int, kb_id: int, faq_id: int) -> dict | None:
     return faq
 
 
-async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None, folder_id=None) -> dict | None:
+async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None, folder_id=None, updated_by=None) -> dict | None:
     faq = await get_faq(tenant_id, kb_id, faq_id)
     if faq is None:
         return None
@@ -949,6 +970,9 @@ async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, ans
             raise ValueError("所属文件夹不存在")
         sets.append("folder_id = :folder_id")
         params["folder_id"] = folder_id
+    if updated_by is not None:
+        sets.append("updated_by = :updated_by")
+        params["updated_by"] = updated_by
     if sets:
         await _execute_write(
             f"UPDATE faq_pairs SET {', '.join(sets)} WHERE tenant_id = :tid AND kb_id = :kid AND id = :faq_id",
