@@ -102,15 +102,18 @@ def test_delete_image_removes_row_and_file(monkeypatch):
         return 1
     async def fake_delete_milvus(filter_expr):
         captured["milvus_filter"] = filter_expr
+    def fake_remove(path):
+        captured["removed"] = path
     monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
     monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
     monkeypatch.setattr(knowledge_service, "_delete_milvus_by_filter", fake_delete_milvus)
-    monkeypatch.setattr(knowledge_service.os, "path", __import__("posixpath"))
+    monkeypatch.setattr(knowledge_service.os, "remove", fake_remove)
 
     result = asyncio.run(knowledge_service.delete_image(1, 1, 5))
     assert result is True
     assert "DELETE FROM knowledge_images" in captured["write_sql"]
     assert "source_type == 'image'" in captured["milvus_filter"]
+    assert captured["removed"].replace("\\", "/").endswith("1/1/abc.jpg")
 
 
 def test_delete_image_returns_false_when_missing(monkeypatch):
