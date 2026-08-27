@@ -25,6 +25,11 @@ class TaskScheduler:
         for s in scheds:
             self._add_job(s)
         logger.info(f"任务调度器启动，加载 {len(scheds)} 个定时任务")
+        # 注册知识库 FAQ 月度热点淘汰（每月 1 日 03:00）
+        self._scheduler.add_job(
+            self._run_faq_eviction, "cron", day=1, hour=3, minute=0,
+            id="faq_eviction", replace_existing=True,
+        )
         # 补发停机期间到点但未触发的定时任务
         missed = await list_missed_schedules()
         for s in missed:
@@ -58,6 +63,15 @@ class TaskScheduler:
                 self._scheduler.remove_job(str(schedule_id))
             except Exception:
                 pass
+
+    async def _run_faq_eviction(self):
+        """知识库 FAQ 月度热点淘汰：上月命中低于阈值的 FAQ 降级出热点缓存。"""
+        try:
+            from app.services import knowledge_service
+            result = await knowledge_service.evict_cold_faqs()
+            logger.info(f"FAQ 热点淘汰完成: {result}")
+        except Exception as e:
+            logger.error(f"FAQ 热点淘汰失败: {e}", exc_info=True)
 
     async def _fire(self, sched: dict):
         """触发定时任务：标记已触发 + 可选自动推进 + SSE 推送提醒"""

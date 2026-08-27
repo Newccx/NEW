@@ -1019,3 +1019,23 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
         chunks = []
 
     return {"status": "ok", "exact": None, "chunks": chunks}
+
+
+async def evict_cold_faqs() -> dict:
+    """月度 FAQ 热点淘汰：上月命中 < 阈值的 FAQ 降级出热点缓存（MySQL 记录保留）。
+
+    数据分层：只动 Redis 热点缓存，绝不动 MySQL 事实源。
+    """
+    from app.services import faq_cache
+    last_month = faq_cache.previous_month()
+    rows = await _execute_read(
+        "SELECT tenant_id, kb_id, id FROM faq_pairs WHERE status = 'active'",
+    )
+    evicted = 0
+    for r in rows:
+        hits = await faq_cache.get_monthly_hit(r["tenant_id"], r["kb_id"], r["id"], last_month)
+        if hits < settings.knowledge_faq_hot_threshold:
+            await faq_cache.invalidate_faq(r["tenant_id"], r["kb_id"], r["id"])
+            evicted += 1
+    logger.info(f"FAQ 热点淘汰完成：检查 {len(rows)} 个，淘汰 {evicted} 个（{last_month}）")
+    return {"evicted": evicted, "checked": len(rows), "month": last_month}

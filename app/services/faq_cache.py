@@ -34,6 +34,14 @@ def current_month() -> str:
     return datetime.now().strftime("%Y%m")
 
 
+def previous_month() -> str:
+    """返回上个月份字符串 yyyyMM（用于淘汰任务读取上月命中统计）"""
+    now = datetime.now()
+    if now.month == 1:
+        return f"{now.year - 1}12"
+    return f"{now.year}{now.month - 1:02d}"
+
+
 def _hot_faq_key(tenant_id: int, kb_id: int, version: int, qhash: str) -> str:
     """构造热点 FAQ 缓存 key"""
     return f"faq:hot:{tenant_id}:{kb_id}:{version}:{qhash}"
