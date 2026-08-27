@@ -81,6 +81,21 @@ async def test_profile_returns_saved_preferred_name(monkeypatch):
     result = await ProfileCapabilityHandler().get_my_profile(user_id=12)
 
     assert result.data == {"username": "admin5", "real_name": "管理员五", "preferred_name": "小王"}
+    assert result.message == "你是小王。如果你希望我用其他称呼，请告诉我。"
+
+
+@pytest.mark.asyncio
+async def test_assistant_identity_does_not_read_user_profile(monkeypatch):
+    """“你是谁”只说明助手自身，不能查询当前登录用户。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def unexpected_snapshot(user_id):
+        raise AssertionError("AI 自我介绍不得读取用户资料")
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", unexpected_snapshot)
+    result = await ProfileCapabilityHandler().describe_assistant()
+    assert result.capability == "describe_assistant"
+    assert "企业 AI 助手" in result.message
 
 
 @pytest.mark.asyncio

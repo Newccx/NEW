@@ -208,6 +208,8 @@ async def capability_permission_node(state: AgentState) -> dict:
     request = _capability_request(state)
     if request is None or request.missing_fields:
         return {}
+    if request.capability == "describe_assistant":
+        return {}
     try:
         snapshot = await permission_snapshot_service.get(state.get("user_id", 0))
     except Exception as exc:
@@ -260,7 +262,9 @@ async def profile_capability_node(state: AgentState) -> dict:
     if request is None:
         return await _unimplemented_capability_node(state, "个人资料能力请求无效，请稍后再试")
     from app.orchestrator.capability_handlers import profile_capability_handler
-    if request.capability == "get_my_profile":
+    if request.capability == "describe_assistant":
+        result = await profile_capability_handler.describe_assistant(state.get("trace_id"))
+    elif request.capability == "get_my_profile":
         result = await profile_capability_handler.get_my_profile(
             state.get("user_id", 0), state.get("trace_id"),
         )
@@ -921,7 +925,7 @@ def route_after_capability_understanding(state: AgentState) -> str:
     definition = registry.get(request.capability)
     handlers = {
         "order_workflow": "order_workflow_node",
-        "profile": "profile_capability_node",
+        "profile": "profile_capability_node", "assistant": "profile_capability_node",
         "permissions": "profile_capability_node",
         "business_trip": "business_trip_node",
         "database": "data_node",

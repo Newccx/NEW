@@ -28,7 +28,15 @@ class ProfileCapabilityHandler:
         display_name = preferred_name or snapshot.real_name or snapshot.username
         return CapabilityResult(
             status="ok", capability="get_my_profile",
-            message=f"当前登录用户：{display_name}", data=data, trace_id=trace_id,
+            message=f"你是{display_name}。如果你希望我用其他称呼，请告诉我。", data=data, trace_id=trace_id,
+        )
+
+    async def describe_assistant(self, trace_id: str | None = None) -> CapabilityResult:
+        """介绍助手自身；不读取当前用户、权限或数据范围。"""
+        return CapabilityResult(
+            status="ok", capability="describe_assistant",
+            message="我是企业 AI 助手，可以协助查询权限、订单与审批流程、业务知识，并发起内部差旅申请。",
+            data=None, trace_id=trace_id,
         )
 
     async def get_my_permissions(self, user_id: int, trace_id: str | None = None) -> CapabilityResult:
