@@ -888,6 +888,54 @@ async def create_image(tenant_id: int, kb_id: int, data: bytes, mime_type: str =
     return {"image_id": image_id, "duplicated": False}
 
 
+async def list_images(tenant_id: int, kb_id: int, page: int = 1, page_size: int = 50,
+                      folder_id: int | None = None, keyword: str | None = None) -> dict:
+    """图片列表（分页），支持按文件夹/标题过滤。"""
+    cond = "tenant_id = :tid AND kb_id = :kid"
+    params = {"tid": tenant_id, "kid": kb_id}
+    if folder_id is not None:
+        cond += " AND folder_id = :fid"
+        params["fid"] = folder_id
+    if keyword:
+        cond += " AND caption LIKE :kw"
+        params["kw"] = f"%{keyword}%"
+    total = int((await _execute_read(f"SELECT COUNT(*) AS c FROM knowledge_images WHERE {cond}", params))[0]["c"])
+    offset = (page - 1) * page_size
+    items = await _execute_read(
+        f"""
+        SELECT id, kb_id, folder_id, doc_id, file_path, caption, image_hash, mime_type, origin, index_status, created_at
+        FROM knowledge_images WHERE {cond}
+        ORDER BY id DESC LIMIT :limit OFFSET :offset
+        """,
+        {**params, "limit": page_size, "offset": offset},
+    )
+    return {"total": total, "items": items}
+
+
+async def delete_image(tenant_id: int, kb_id: int, image_id: int) -> bool:
+    """删除单张图片：Milvus 向量 + MySQL 记录 + 磁盘文件。"""
+    rows = await _execute_read(
+        "SELECT id, file_path FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND id = :iid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "iid": image_id},
+    )
+    if not rows:
+        return False
+    file_path = rows[0]["file_path"] or ""
+    await _delete_milvus_by_filter(
+        f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'image' and source_id == {image_id}"
+    )
+    await _execute_write(
+        "DELETE FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND id = :iid",
+        {"tid": tenant_id, "kid": kb_id, "iid": image_id},
+    )
+    if file_path:
+        try:
+            os.remove(os.path.join(settings.knowledge_upload_dir, file_path))
+        except OSError:
+            pass  # 文件缺失忽略
+    return True
+
+
 # ─────────────────────── 文件夹 ───────────────────────
 
 

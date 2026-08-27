@@ -369,6 +369,22 @@ async def delete_folder(kb_id: int, folder_id: int, user_info: dict = Depends(re
 _IMAGE_MIME_WHITELIST = {"image/jpeg", "image/png", "image/webp", "image/gif"}
 
 
+@router.get("/bases/{kb_id}/images")
+async def list_images(kb_id: int, page: int = 1, page_size: int = 50,
+                      folder_id: Optional[int] = None, keyword: Optional[str] = None,
+                      user_info: dict = Depends(require_knowledge_admin)):
+    result = await knowledge_service.list_images(user_info["tenant_id"], kb_id, page, page_size, folder_id, keyword)
+    return {"status": "ok", **result}
+
+
+@router.delete("/bases/{kb_id}/images/{image_id}")
+async def delete_image(kb_id: int, image_id: int, user_info: dict = Depends(require_knowledge_admin)):
+    ok = await knowledge_service.delete_image(user_info["tenant_id"], kb_id, image_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="图片不存在")
+    return {"status": "ok", "message": "图片已删除"}
+
+
 @router.post("/bases/{kb_id}/images")
 async def upload_image(kb_id: int, file: UploadFile = File(...), caption: str = Form(""),
                        folder_id: int = Form(0), user_info: dict = Depends(require_knowledge_admin)):

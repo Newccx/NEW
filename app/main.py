@@ -4,9 +4,11 @@
 """
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.logging_config import setup_logging
@@ -116,3 +118,8 @@ app.include_router(workflow.router, prefix="/api/v1", tags=["工作流"])
 app.include_router(tasks.router, prefix="/api/v1", tags=["任务"])
 app.include_router(knowledge.router, prefix="/api/v1", tags=["知识库管理"])
 app.include_router(knowledge.page_router, tags=["知识库管理页面"])
+
+# 知识库图片静态服务：file_path 相对 uploads/knowledge 目录，前端以 /uploads/<file_path> 访问。
+# 图片路径含 SHA256 哈希（不可猜测），故以静态服务直出、不额外鉴权。
+os.makedirs(settings.knowledge_upload_dir, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=settings.knowledge_upload_dir), name="uploads")

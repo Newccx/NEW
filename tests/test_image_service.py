@@ -63,3 +63,60 @@ def test_create_image_rejects_invalid_folder(monkeypatch):
         assert False, "应抛出 ValueError"
     except ValueError as e:
         assert "文件夹不存在" in str(e)
+
+
+def test_list_images_returns_items(monkeypatch):
+    async def fake_read(sql, params=None):
+        if "COUNT(*)" in sql:
+            return [{"c": 1}]
+        return [{"id": 1, "file_path": "1/1/a.jpg", "caption": "采购单", "index_status": "indexed"}]
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+
+    result = asyncio.run(knowledge_service.list_images(1, 1))
+    assert result["total"] == 1
+    assert result["items"][0]["caption"] == "采购单"
+    assert result["items"][0]["file_path"] == "1/1/a.jpg"
+
+
+def test_list_images_filters_by_folder(monkeypatch):
+    captured = {}
+    async def fake_read(sql, params=None):
+        captured["sql"] = sql
+        captured["params"] = params
+        if "COUNT(*)" in sql:
+            return [{"c": 0}]
+        return []
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+
+    asyncio.run(knowledge_service.list_images(1, 1, folder_id=3))
+    assert "folder_id = :fid" in captured["sql"]
+    assert captured["params"]["fid"] == 3
+
+
+def test_delete_image_removes_row_and_file(monkeypatch):
+    captured = {}
+    async def fake_read(sql, params=None):
+        return [{"id": 5, "file_path": "1/1/abc.jpg"}]
+    async def fake_write(sql, params=None):
+        captured["write_sql"] = sql
+        return 1
+    async def fake_delete_milvus(filter_expr):
+        captured["milvus_filter"] = filter_expr
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+    monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
+    monkeypatch.setattr(knowledge_service, "_delete_milvus_by_filter", fake_delete_milvus)
+    monkeypatch.setattr(knowledge_service.os, "path", __import__("posixpath"))
+
+    result = asyncio.run(knowledge_service.delete_image(1, 1, 5))
+    assert result is True
+    assert "DELETE FROM knowledge_images" in captured["write_sql"]
+    assert "source_type == 'image'" in captured["milvus_filter"]
+
+
+def test_delete_image_returns_false_when_missing(monkeypatch):
+    async def fake_read(sql, params=None):
+        return []
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+
+    result = asyncio.run(knowledge_service.delete_image(1, 1, 999))
+    assert result is False
