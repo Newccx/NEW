@@ -10,6 +10,7 @@
 """
 
 import hashlib
+import os
 import logging
 import re
 import unicodedata
@@ -759,6 +760,98 @@ async def delete_faq(tenant_id: int, kb_id: int, faq_id: int) -> bool:
     if affected > 0:
         await faq_cache.invalidate_faq(tenant_id, kb_id, faq_id)
     return affected > 0
+
+
+# ─────────────────────── 图片 ───────────────────────
+
+_IMAGE_EXT_MAP = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}
+
+
+def _mime_ext(mime_type: str) -> str:
+    """MIME 类型 → 文件扩展名（未知类型兜底 .jpg）。"""
+    return _IMAGE_EXT_MAP.get(mime_type or "", ".jpg")
+
+
+async def _save_image_file(tenant_id: int, kb_id: int, image_hash: str, ext: str, data: bytes) -> str:
+    """保存图片到文件系统，返回相对路径（如 1/2/abc.jpg，正斜杠）。失败抛异常由调用方兜底。"""
+    rel_dir = os.path.join(str(tenant_id), str(kb_id))
+    abs_dir = os.path.join(settings.knowledge_upload_dir, rel_dir)
+    os.makedirs(abs_dir, exist_ok=True)
+    rel_path = os.path.join(rel_dir, f"{image_hash}{ext}")
+    abs_path = os.path.join(settings.knowledge_upload_dir, rel_path)
+    with open(abs_path, "wb") as f:
+        f.write(data)
+    return rel_path.replace("\\", "/")
+
+
+async def _index_image(tenant_id: int, kb_id: int, image_id: int, data: bytes,
+                       mime_type: str, caption: str) -> None:
+    """图片向量化 + upsert Milvus（source_type='image'）。失败标记 failed 不中断。"""
+    import base64
+    vector_id = f"image:{tenant_id}:{image_id}"
+    try:
+        vector = await get_embedding(dim=settings.milvus_dim, image_base64=base64.b64encode(data).decode(),
+                                     image_mime=mime_type)
+        if not _ensure_collection():
+            raise RuntimeError("Milvus 集合不可用")
+        client = _get_milvus()
+        client.upsert(
+            collection_name=settings.knowledge_milvus_collection,
+            data=[{
+                "pk": vector_id,
+                "tenant_id": tenant_id,
+                "kb_id": kb_id,
+                "source_type": "image",
+                "source_id": image_id,
+                "chunk_index": 0,
+                "vector": vector,
+                "title": _safe(caption, 512),
+                "content": _safe(caption, 8192),
+                "answer": "",
+                "category": "",
+                "is_active": True,
+            }],
+        )
+        await _execute_write(
+            "UPDATE knowledge_images SET index_status = 'indexed', index_error = '' WHERE id = :iid AND tenant_id = :tid",
+            {"iid": image_id, "tid": tenant_id},
+        )
+    except Exception as e:
+        logger.warning(f"图片向量化失败（image={image_id}）: {e}")
+        await _execute_write(
+            "UPDATE knowledge_images SET index_status = 'failed', index_error = :err WHERE id = :iid AND tenant_id = :tid",
+            {"err": str(e)[:500], "iid": image_id, "tid": tenant_id},
+        )
+
+
+async def create_image(tenant_id: int, kb_id: int, data: bytes, mime_type: str = "image/jpeg",
+                       caption: str = "", folder_id: int = 0, doc_id: int | None = None,
+                       origin: str = "upload", created_by=None) -> dict:
+    """图片入库 + 向量化。SHA256 去重；caption 缺省用文件名。"""
+    image_hash = hashlib.sha256(data).hexdigest()
+    exists = await _execute_read(
+        "SELECT id FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND image_hash = :h LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "h": image_hash},
+    )
+    if exists:
+        return {"image_id": exists[0]["id"], "duplicated": True}
+
+    ext = _mime_ext(mime_type)
+    rel_path = await _save_image_file(tenant_id, kb_id, image_hash, ext, data)
+    caption = (caption or "").strip() or f"{image_hash}{ext}"
+
+    image_id = await _insert_get_id(
+        """
+        INSERT INTO knowledge_images (tenant_id, kb_id, folder_id, doc_id, file_path, caption,
+            image_hash, mime_type, origin, index_status, created_by)
+        VALUES (:tid, :kid, :folder_id, :doc_id, :fp, :caption, :h, :mime, :origin, 'pending', :created_by)
+        """,
+        {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "doc_id": doc_id,
+         "fp": rel_path, "caption": caption, "h": image_hash, "mime": mime_type,
+         "origin": origin, "created_by": created_by},
+    )
+    await _index_image(tenant_id, kb_id, image_id, data, mime_type, caption)
+    return {"image_id": image_id, "duplicated": False}
 
 
 # ─────────────────────── 文件夹 ───────────────────────
