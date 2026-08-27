@@ -999,13 +999,17 @@ async def _resolve_source_meta(tenant_id: int, chunk: dict) -> dict:
     return meta
 
 
-def _build_filter(tenant_id: int, kb_ids: list[int] | None, source_type: str | None = None) -> str:
+def _build_filter(tenant_id: int, kb_ids: list[int] | None, source_type: str | None = None,
+                  source_types: list[str] | None = None) -> str:
     """构造 Milvus filter 表达式（仅内部调用，绝不让调用方传原始 filter）。"""
     parts = [f"tenant_id == {tenant_id}", "is_active == true"]
     if kb_ids:
         ids_str = ", ".join(str(k) for k in kb_ids)
         parts.append(f"kb_id in [{ids_str}]")
-    if source_type:
+    if source_types:
+        types_str = ", ".join(f'"{t}"' for t in source_types)
+        parts.append(f"source_type in [{types_str}]")
+    elif source_type:
         parts.append(f'source_type == "{source_type}"')
     return " and ".join(parts)
 
@@ -1134,6 +1138,79 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
         chunks = []
 
     return {"status": "ok", "exact": None, "chunks": chunks}
+
+
+async def search_images(tenant_id: int, kb_ids: list[int] | None = None, query: str = "",
+                        image_base64: str = "", image_mime: str = "image/jpeg",
+                        mode: str = "text_to_image", top_k: int = 5) -> dict:
+    """图片检索（三种方向，图片与文本向量同集合对齐检索）。
+
+    mode:
+        text_to_image   文本向量 → 搜 source_type=image（文搜图）
+        image_to_image  图片向量 → 搜 source_type=image（图搜图）
+        image_to_text   图片向量 → 搜 source_type in (doc, faq)（图搜文）
+    """
+    if not tenant_id:
+        return {"status": "error", "chunks": [], "message": "缺少租户上下文"}
+
+    kb_ids = await _resolve_kb_ids(tenant_id, kb_ids)
+    if not kb_ids:
+        return {"status": "ok", "chunks": []}
+
+    # 确定输入向量与 source_type 过滤
+    if mode == "image_to_text":
+        source_types = ["doc", "faq"]
+        vector = await get_embedding(dim=settings.milvus_dim, image_base64=image_base64, image_mime=image_mime)
+    else:
+        source_types = ["image"]
+        if image_base64:
+            vector = await get_embedding(dim=settings.milvus_dim, image_base64=image_base64, image_mime=image_mime)
+        else:
+            vector = await get_embedding(query, settings.milvus_dim)
+
+    chunks = []
+    try:
+        if not _ensure_collection():
+            raise RuntimeError("Milvus 集合不可用")
+        client = _get_milvus()
+        filter_expr = _build_filter(tenant_id, kb_ids, source_types=source_types)
+        results = client.search(
+            collection_name=settings.knowledge_milvus_collection,
+            data=[vector],
+            limit=top_k,
+            filter=filter_expr,
+            output_fields=["source_type", "source_id", "kb_id", "chunk_index", "title", "content", "answer", "category"],
+        )
+        raw_chunks = []
+        for hit in results[0]:
+            entity = hit.get("entity", {})
+            raw_chunks.append({
+                "source_type": entity.get("source_type"),
+                "source_id": entity.get("source_id"),
+                "kb_id": entity.get("kb_id"),
+                "chunk_index": entity.get("chunk_index"),
+                "title": entity.get("title", ""),
+                "content": entity.get("content", ""),
+                "answer": entity.get("answer", ""),
+                "category": entity.get("category", ""),
+                "score": float(hit.get("distance", 0)),
+            })
+
+        for c in raw_chunks:
+            meta = await _resolve_source_meta(tenant_id, c)
+            if c["source_type"] == "image":
+                rows = await _execute_read(
+                    "SELECT file_path FROM knowledge_images WHERE tenant_id = :tid AND id = :sid LIMIT 1",
+                    {"tid": tenant_id, "sid": c["source_id"]},
+                )
+                meta["file_path"] = rows[0]["file_path"] if rows else ""
+            c["source"] = meta
+        chunks = raw_chunks
+    except Exception as e:
+        logger.warning(f"图片检索失败: {e}")
+        chunks = []
+
+    return {"status": "ok", "chunks": chunks}
 
 
 async def evict_cold_faqs() -> dict:
