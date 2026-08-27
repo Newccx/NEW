@@ -172,7 +172,7 @@ class DatabaseTool:
 
     async def execute(self, query: str, messages: list[dict], context: dict,
                       user_permissions: dict | None = None, user_id: int = 0,
-                      stream_callback=None) -> dict:
+                      stream_callback=None, capability: str | None = None) -> dict:
         """执行自然语言查询，SQL 错误时自动修正重试
 
         Args:
@@ -182,6 +182,12 @@ class DatabaseTool:
             user_permissions: 用户数据权限范围（warehouse_ids/region_ids/customer_ids/product_ids）
             user_id: 用户 ID（用于加载长期用户记忆）
         """
+        if capability in {"get_order_workflow", "get_order_current_approver"}:
+            return {
+                "status": "error", "data": None, "sql": None,
+                "message": "订单审批流程必须使用专用查询服务",
+                "error_code": "CAPABILITY_HANDLER_REQUIRED",
+            }
         try:
             # 0. 数据范围判定：非 admin 且无任何数据范围 → 拒绝（防止空权限越权看全量）
             scope_err = self._check_data_scope(user_permissions)

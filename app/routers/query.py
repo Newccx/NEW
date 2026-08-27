@@ -125,6 +125,8 @@ async def natural_language_query_stream(
     _: None = Depends(check_rate_limit),
     session_id: str = "",
     intent: str = "",
+    confirm: bool = False,
+    request_id: str = "",
 ):
     """SSE 流式查询 — 分阶段实时输出查询进度，最后返回结果
 
@@ -137,6 +139,7 @@ async def natural_language_query_stream(
     user_id = user_info["user_id"]
     tenant_id = user_info.get("tenant_id", 1)
     sid = session_id or str(uuid.uuid4())
+    stream_trace_id = str(uuid.uuid4())
 
     # 提取用户数据权限（行级安全）
     user_permissions = {
@@ -181,6 +184,8 @@ async def natural_language_query_stream(
                     progress_callback=progress,
                     stream_callback=token_stream,
                     user_info=user_info,
+                    confirm=confirm,
+                    confirmation_request_id=request_id,
                 )
                 # 持久化：保存助手回复（数据用标准 Markdown 表格，与 POST /query 一致）
                 try:
@@ -192,7 +197,10 @@ async def natural_language_query_stream(
                 logger.error(f"流式查询执行失败: {e}", exc_info=True)
                 await queue.put({
                     "type": "result",
-                    "data": {"status": "error", "message": f"查询执行失败: {e}", "error_code": "EXECUTION_ERROR"},
+                    "data": {
+                        "status": "error", "message": f"查询执行失败: {e}", "error_code": "EXECUTION_ERROR",
+                        "capability": "unknown", "trace_id": stream_trace_id,
+                    },
                 })
             finally:
                 # 结束哨兵：通知主循环停止，SSE 响应正常关闭

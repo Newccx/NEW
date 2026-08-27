@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 -- 4. 任务步骤表
 CREATE TABLE IF NOT EXISTS task_steps (
-    step_id VARCHAR(36) PRIMARY KEY COMMENT '步骤ID',
+    step_id VARCHAR(36) NOT NULL COMMENT '任务内步骤ID',
     task_id VARCHAR(36) NOT NULL COMMENT '任务ID',
     step_index INT NOT NULL COMMENT '步骤序号',
     depends_on JSON COMMENT '依赖的step_id数组',
@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS task_steps (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     INDEX idx_task (task_id),
     INDEX idx_status (status),
-    INDEX idx_idempotency (idempotency_key)
+    INDEX idx_idempotency (idempotency_key),
+    PRIMARY KEY (task_id, step_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务步骤表';
 
 -- 5. 幂等记录表
@@ -197,11 +198,15 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     INDEX idx_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='审计日志表';
 
--- 14. 审批实例表（已存在，确认结构）
--- CREATE TABLE IF NOT EXISTS approval_instance ...
-
--- 15. 审批日志表（已存在，确认结构）
--- CREATE TABLE IF NOT EXISTS approval_log ...
+-- 14. 订单审批查询既有表契约（2026-08-25 生产库 SHOW CREATE TABLE 已核对）
+-- 销售订单：sales_order.id 为主键，sales_order.order_no 为订单号。
+-- 审批实例：sys_approval_instance.biz_id 关联 sales_order.id，
+--            sys_approval_instance.current_node_id 指向当前审批节点。
+-- 审批节点/待办：sys_approval_node_instance.instance_id 关联审批实例，
+--                sys_approval_node_instance.approver_id 为待办处理人。
+-- 审批日志：sys_approval_record.instance_id 关联审批实例，
+--            sys_approval_record.action 为审批动作。
+-- 这些表均为 ERP 既有表；本初始化脚本不创建或变更其定义。
 
 -- 16. 用户偏好表（已存在，确认结构）
 -- CREATE TABLE IF NOT EXISTS user_preferences ...

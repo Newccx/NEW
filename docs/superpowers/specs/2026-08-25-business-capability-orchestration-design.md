@@ -83,6 +83,19 @@ sys_user
 
 ## 专用订单审批流程能力
 
+### 已核对的订单审批表契约
+
+2026-08-25 已通过 Ubuntu 生产 MySQL 的 `SHOW CREATE TABLE` 只读核对。订单审批专用仓储必须使用以下固定关联，不允许按名称猜测字段：
+
+| 目的 | 表 | 字段 | 关联方式 |
+| --- | --- | --- | --- |
+| 销售订单 | `sales_order` | `id`、`order_no` | 以 `order_no` 查询订单，并取得 `id` |
+| 审批实例 | `sys_approval_instance` | `biz_id`、`current_node_id` | `biz_id = sales_order.id`；`current_node_id` 为当前节点 |
+| 审批节点/待办 | `sys_approval_node_instance` | `instance_id`、`approver_id` | `instance_id = sys_approval_instance.id`；`approver_id` 为待办处理人 |
+| 审批日志 | `sys_approval_record` | `instance_id`、`action` | `instance_id = sys_approval_instance.id`；`action` 为审批动作 |
+
+该契约由 `tests.fixtures.workflow_schema.OrderWorkflowTableMap` 固化；它仅描述既有 ERP 表，不改变运行时行为或表定义。
+
 `get_order_workflow` 的执行顺序：
 
 1. 根据订单号和单据类型查找订单；

@@ -7,9 +7,11 @@
 
 from pydantic import BaseModel, Field
 
-# 合法 action 白名单：对应现有 4 个 Agent 的能力
-# query → DataAgent；create/update → WriteAgent；report → ReportAgent；knowledge → KnowledgeAgent
-VALID_ACTIONS = {"query", "create", "update", "report", "knowledge"}
+from app.orchestrator.capability_registry import registry
+
+# 保留既有 action 兼容层；新计划步骤使用业务能力 ID。
+LEGACY_ACTIONS = {"query", "create", "update", "report", "knowledge"}
+VALID_ACTIONS = LEGACY_ACTIONS | set(registry.names())
 
 # action → 执行节点/Agent 的映射（供 TaskExecutor 分发，单一事实来源）
 ACTION_AGENT_MAP = {
@@ -18,6 +20,16 @@ ACTION_AGENT_MAP = {
     "update": "write_agent",
     "report": "report_agent",
     "knowledge": "knowledge_agent",
+    "get_my_profile": "profile",
+    "get_my_permissions": "permissions",
+    "get_my_orders": "my_orders",
+    "get_order_workflow": "order_workflow",
+    "get_order_current_approver": "order_workflow",
+    "get_travel_policy": "travel_policy",
+    "create_task": "task",
+    "create_business_trip_request": "business_trip",
+    "query_business_data": "database",
+    "query_knowledge": "knowledge",
 }
 
 
@@ -26,7 +38,7 @@ class PlanStep(BaseModel):
 
     Attributes:
         id: 步骤唯一标识（如 s1/s2/s3）
-        action: 能力名称（VALID_ACTIONS 之一）
+        action: 兼容的旧 action 或登记的业务能力 ID（VALID_ACTIONS 之一）
         params: 步骤入参（如 {"question": "...", "doc_type": "..."}）
         after: 依赖的前置步骤 ID 列表（空表示无依赖，可与同级并行）
     """

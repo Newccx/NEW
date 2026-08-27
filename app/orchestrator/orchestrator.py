@@ -74,6 +74,8 @@ class Orchestrator:
         progress_callback: Callable | None = None,
         stream_callback: Callable | None = None,
         user_info: dict | None = None,
+        confirm: bool = False,
+        confirmation_request_id: str = "",
     ) -> dict:
         """处理用户请求（基于 LangGraph 图执行）
 
@@ -113,16 +115,26 @@ class Orchestrator:
             "user_info": user_info or {},
             "progress_callback": progress_callback,
             "stream_callback": stream_callback,
+            "confirm": confirm,
+            "confirmation_request_id": confirmation_request_id,
         }
 
         try:
-            result = await self.graph.ainvoke(state)
-            return result.get("result") or {
+            final_state = await self.graph.ainvoke(state)
+            result = final_state.get("result") or {
                 "status": "error",
                 "message": "编排执行未返回结果",
                 "error_code": "EMPTY_RESULT",
             }
+            capability_request = final_state.get("capability_request") or {}
+            if isinstance(capability_request, dict) and capability_request.get("capability"):
+                result.setdefault("capability", capability_request["capability"])
+            result.setdefault("trace_id", trace_id)
+            return result
         except Exception as e:
             logger.error(f"编排执行失败: {e}", exc_info=True)
             err_msg = str(e) if str(e) else f"执行超时（{type(e).__name__}），请稍后重试"
-            return {"status": "error", "message": err_msg, "error_code": "EXECUTION_ERROR"}
+            return {
+                "status": "error", "message": err_msg, "error_code": "EXECUTION_ERROR",
+                "capability": "unknown", "trace_id": trace_id,
+            }

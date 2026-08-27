@@ -133,9 +133,9 @@ class TaskWorker:
                     await session.execute(
                         text("""
                             UPDATE task_steps SET status = 'failed', last_error = 'Worker心跳超时'
-                            WHERE step_id = :step_id
+                            WHERE task_id = :task_id AND step_id = :step_id
                         """),
-                        {"step_id": zombie[0]},
+                        {"task_id": zombie[1], "step_id": zombie[0]},
                     )
 
                     # 更新任务状态

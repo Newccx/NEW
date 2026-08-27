@@ -11,9 +11,12 @@
 
 import logging
 import re
+import json
 from typing import Optional
 
 from app.agent.llm_client import llm_client
+from app.orchestrator.capability_registry import registry
+from app.orchestrator.capability_schema import CapabilityRequest
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +86,20 @@ _RULE_CONFIDENCE_RATIO = 2.0
 
 # 合法意图集合（LLM 输出校验白名单，防止脏数据透传到下游路由）
 VALID_INTENTS = {"query", "create", "update", "report", "knowledge", "memory", "time", "weather", "chat", "profile", "task_plan", "task_create"}
+
+CAPABILITY_CLASSIFY_PROMPT = """你是企业业务能力识别器。根据对话历史和当前用户输入，
+只能输出一个 JSON 对象，格式为 {{\"capability\": \"能力名称\", \"entities\": {{\"实体名\": \"值\"}}}}。
+禁止输出 SQL、解释、Markdown 或未登记能力。
+
+可用能力及必填实体：
+{capabilities}
+
+对话历史：
+{conversation_history}
+
+当前用户输入：
+{user_input}
+"""
 
 # 意图分类 Prompt
 INTENT_CLASSIFY_PROMPT = """你是一名专业的用户意图分类器，需要根据对话上下文和当前用户输入判断其所属意图类别。
@@ -521,6 +538,56 @@ class Planner:
 
         logger.info(f"LLM 分类: {llm_raw}（输入: {user_input[:50]}）")
         return llm_raw
+
+    async def classify_capability(
+        self, user_input: str, messages: list[dict] | None = None,
+        context: dict | None = None,
+    ) -> CapabilityRequest:
+        """将 LLM 输出严格解析为受白名单限制的业务能力请求。
+
+        任意空输入、非 JSON、字段类型异常或未注册能力均返回 ``need_input``，
+        绝不退回为通用 SQL 查询。
+        """
+        if not user_input or not user_input.strip():
+            return CapabilityRequest(capability="need_input", entities={})
+
+        history_text = "（无历史对话）"
+        if messages:
+            recent = messages[-20:]
+            history_text = "\n".join(
+                f"{'用户' if item.get('role') == 'user' else 'AI'}: {item.get('content', '')[:300]}"
+                for item in recent
+            ) or history_text
+
+        capability_lines = "\n".join(
+            f"- {definition.name}：必填实体 {', '.join(definition.required_entities) or '无'}"
+            for name in registry.names()
+            if (definition := registry.get(name)) is not None
+        )
+        prompt = CAPABILITY_CLASSIFY_PROMPT.format(
+            capabilities=capability_lines,
+            conversation_history=history_text,
+            user_input=user_input,
+        )
+        try:
+            raw = await llm_client.chat(prompt)
+            if not isinstance(raw, str):
+                raise ValueError("业务能力识别未返回文本")
+            raw = raw.strip()
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError("能力请求不是 JSON 对象")
+            request = CapabilityRequest.model_validate(parsed)
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            logger.warning("业务能力识别输出无效，要求用户补充：%s", exc)
+            return CapabilityRequest(capability="need_input", entities={})
+
+        if not request.is_registered:
+            logger.warning("业务能力未登记，要求用户补充：%s", request.capability)
+            return CapabilityRequest(capability="need_input", entities={})
+
+        logger.info("业务能力识别成功：%s", request.capability)
+        return request
 
     async def plan_task(self, user_input: str, messages: list[dict] | None = None):
         """规划任务：把用户请求拆解为 Plan IR（多任务 + 依赖关系）
