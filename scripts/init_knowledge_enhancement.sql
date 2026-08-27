@@ -83,3 +83,25 @@ SET @sql := IF(@col = 0,
     'ALTER TABLE faq_pairs ADD COLUMN folder_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT ''所属文件夹'' AFTER category',
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- (5) 知识库图片表
+CREATE TABLE IF NOT EXISTS knowledge_images (
+    id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '主键',
+    tenant_id   BIGINT UNSIGNED NOT NULL COMMENT '租户ID',
+    kb_id       BIGINT UNSIGNED NOT NULL COMMENT '知识库ID',
+    folder_id   BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '所属文件夹',
+    doc_id      BIGINT UNSIGNED NULL COMMENT '从文档抽取时关联原文档；独立上传为 NULL',
+    file_path   VARCHAR(500) NOT NULL COMMENT '图片文件系统相对路径',
+    caption     VARCHAR(500) DEFAULT '' COMMENT '图片描述（检索锚点与展示）',
+    image_hash  CHAR(64) NOT NULL COMMENT 'SHA256 去重',
+    mime_type   VARCHAR(50) DEFAULT 'image/jpeg' COMMENT 'MIME 类型',
+    origin      VARCHAR(20) NOT NULL DEFAULT 'upload' COMMENT '来源：upload/doc_extract',
+    index_status VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT 'pending/indexed/failed',
+    index_error VARCHAR(500) DEFAULT '' COMMENT '索引错误信息',
+    created_by  BIGINT UNSIGNED NULL COMMENT '创建人ID',
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    UNIQUE KEY uq_tenant_kb_hash (tenant_id, kb_id, image_hash),
+    INDEX idx_tenant_kb_folder (tenant_id, kb_id, folder_id),
+    INDEX idx_doc (doc_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='知识库图片表';

@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     knowledge_search_top_k: int = 5  # 向量检索默认返回数量
     knowledge_max_upload_mb: int = 5  # 上传文件大小上限（MB）
 
+    # 知识库文件存储（原文件与图片落盘目录，MySQL 存相对路径）
+    knowledge_upload_dir: str = "./uploads/knowledge"  # 来源：env KNOWLEDGE_UPLOAD_DIR
+
     # FAQ 热点缓存配置
     knowledge_faq_cache_enabled: bool = True  # 是否启用 Redis 热点 FAQ 缓存
     knowledge_faq_hot_threshold: int = 10  # 同一自然月命中该次数后晋升热点缓存
