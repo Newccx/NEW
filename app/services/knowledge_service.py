@@ -840,6 +840,50 @@ async def list_categories(tenant_id: int, kb_id: int) -> list[str]:
 # ─────────────────────── 检索（统一入口） ───────────────────────
 
 
+async def _folder_path(tenant_id: int, folder_id: int) -> str:
+    """递归拼接文件夹路径（如 采购/退货）。folder_id=0 返回空字符串。"""
+    if not folder_id:
+        return ""
+    path = []
+    fid = folder_id
+    seen = set()
+    while fid and fid not in seen:
+        seen.add(fid)
+        rows = await _execute_read(
+            "SELECT parent_id, name FROM knowledge_folders WHERE tenant_id = :tid AND id = :fid LIMIT 1",
+            {"tid": tenant_id, "fid": fid},
+        )
+        if not rows:
+            break
+        path.append(rows[0]["name"])
+        fid = rows[0]["parent_id"]
+    return "/".join(reversed(path))
+
+
+async def _resolve_source_meta(tenant_id: int, chunk: dict) -> dict:
+    """根据 source_type/source_id 反查 MySQL，补齐引用来源元信息。"""
+    source_type = chunk.get("source_type")
+    source_id = chunk.get("source_id")
+    meta = {"file_type": "", "file_name": "", "folder_path": ""}
+    if source_type == "doc":
+        rows = await _execute_read(
+            "SELECT file_type, file_name, folder_id FROM knowledge_documents WHERE tenant_id = :tid AND id = :sid LIMIT 1",
+            {"tid": tenant_id, "sid": source_id},
+        )
+        if rows:
+            meta["file_type"] = rows[0].get("file_type", "")
+            meta["file_name"] = rows[0].get("file_name", "")
+            meta["folder_path"] = await _folder_path(tenant_id, rows[0].get("folder_id", 0))
+    elif source_type == "faq":
+        rows = await _execute_read(
+            "SELECT folder_id FROM faq_pairs WHERE tenant_id = :tid AND id = :sid LIMIT 1",
+            {"tid": tenant_id, "sid": source_id},
+        )
+        if rows:
+            meta["folder_path"] = await _folder_path(tenant_id, rows[0].get("folder_id", 0))
+    return meta
+
+
 def _build_filter(tenant_id: int, kb_ids: list[int] | None, source_type: str | None = None) -> str:
     """构造 Milvus filter 表达式（仅内部调用，绝不让调用方传原始 filter）。"""
     parts = [f"tenant_id == {tenant_id}", "is_active == true"]
