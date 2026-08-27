@@ -66,6 +66,7 @@ class FaqCreate(BaseModel):
     answer: str
     category: str = ""
     aliases: Optional[list[str]] = None
+    folder_id: int = 0
 
 
 class FaqUpdate(BaseModel):
@@ -73,6 +74,7 @@ class FaqUpdate(BaseModel):
     answer: Optional[str] = None
     category: Optional[str] = None
     aliases: Optional[list[str]] = None
+    folder_id: Optional[int] = None
 
 
 class SearchBody(BaseModel):
@@ -209,10 +211,13 @@ async def get_document(kb_id: int, doc_id: int, user_info: dict = Depends(requir
 
 @router.put("/bases/{kb_id}/docs/{doc_id}")
 async def update_document(kb_id: int, doc_id: int, body: DocUpdate, user_info: dict = Depends(require_knowledge_admin)):
-    doc = await knowledge_service.update_document(
-        user_info["tenant_id"], kb_id, doc_id, body.title, body.content, body.category, body.tags,
-        body.folder_id, body.file_type, user_info.get("user_id"),
-    )
+    try:
+        doc = await knowledge_service.update_document(
+            user_info["tenant_id"], kb_id, doc_id, body.title, body.content, body.category, body.tags,
+            body.folder_id, body.file_type, user_info.get("user_id"),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if doc is None:
         raise HTTPException(status_code=404, detail="文档不存在")
     return {"status": "ok", "doc": doc}
@@ -262,6 +267,7 @@ async def create_faq(kb_id: int, body: FaqCreate, user_info: dict = Depends(requ
         result = await knowledge_service.create_faq(
             user_info["tenant_id"], kb_id, body.question, body.answer,
             body.category, body.aliases, created_by=user_info.get("user_id"),
+            folder_id=body.folder_id,
         )
         return {"status": "ok", **result}
     except ValueError as e:
@@ -278,9 +284,12 @@ async def get_faq(kb_id: int, faq_id: int, user_info: dict = Depends(require_kno
 
 @router.put("/bases/{kb_id}/faqs/{faq_id}")
 async def update_faq(kb_id: int, faq_id: int, body: FaqUpdate, user_info: dict = Depends(require_knowledge_admin)):
-    faq = await knowledge_service.update_faq(
-        user_info["tenant_id"], kb_id, faq_id, body.question, body.answer, body.category, body.aliases
-    )
+    try:
+        faq = await knowledge_service.update_faq(
+            user_info["tenant_id"], kb_id, faq_id, body.question, body.answer, body.category, body.aliases, body.folder_id
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if faq is None:
         raise HTTPException(status_code=404, detail="FAQ 不存在")
     return {"status": "ok", "faq": faq}
@@ -349,6 +358,8 @@ async def update_folder(kb_id: int, folder_id: int, body: FolderUpdate,
 async def delete_folder(kb_id: int, folder_id: int, user_info: dict = Depends(require_knowledge_admin)):
     result = await knowledge_service.delete_folder(user_info["tenant_id"], kb_id, folder_id)
     if not result["deleted"]:
+        if not result["reason"]:
+            raise HTTPException(status_code=404, detail="文件夹不存在")
         raise HTTPException(status_code=400, detail=result["reason"])
     return {"status": "ok", "message": "文件夹已删除"}
 

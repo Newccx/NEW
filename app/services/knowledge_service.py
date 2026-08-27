@@ -396,6 +396,8 @@ async def create_document(tenant_id: int, kb_id: int, title: str, content: str, 
     title = (title or "").strip()
     if not title or not content:
         raise ValueError("文档标题与正文不能为空")
+    if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
+        raise ValueError("所属文件夹不存在")
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     doc_id = await _insert_get_id(
         """
@@ -453,6 +455,8 @@ async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, c
         sets.append("tags = :tags")
         params["tags"] = tags
     if folder_id is not None:
+        if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
+            raise ValueError("所属文件夹不存在")
         sets.append("folder_id = :folder_id")
         params["folder_id"] = folder_id
     if file_type is not None:
@@ -638,18 +642,20 @@ async def _replace_aliases(tenant_id: int, kb_id: int, faq_id: int, aliases: lis
 
 
 async def create_faq(tenant_id: int, kb_id: int, question: str, answer: str, category: str = "",
-                     aliases: list[str] | None = None, created_by=None) -> dict:
+                     aliases: list[str] | None = None, created_by=None, folder_id: int = 0) -> dict:
     question = (question or "").strip()
     answer = (answer or "").strip()
     if not question or not answer:
         raise ValueError("标准问与答案不能为空")
     norm = normalize_question(question)
+    if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
+        raise ValueError("所属文件夹不存在")
     faq_id = await _insert_get_id(
         """
-        INSERT INTO faq_pairs (tenant_id, kb_id, question, normalized_question, answer, category, hit_count, status, index_status, created_by)
-        VALUES (:tid, :kid, :question, :norm, :answer, :category, 0, 'active', 'pending', :created_by)
+        INSERT INTO faq_pairs (tenant_id, kb_id, folder_id, question, normalized_question, answer, category, hit_count, status, index_status, created_by)
+        VALUES (:tid, :kid, :folder_id, :question, :norm, :answer, :category, 0, 'active', 'pending', :created_by)
         """,
-        {"tid": tenant_id, "kid": kb_id, "question": question, "norm": norm, "answer": answer,
+        {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "question": question, "norm": norm, "answer": answer,
          "category": category or "", "created_by": created_by},
     )
     if aliases:
@@ -674,7 +680,7 @@ async def get_faq(tenant_id: int, kb_id: int, faq_id: int) -> dict | None:
     return faq
 
 
-async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None) -> dict | None:
+async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None, folder_id=None) -> dict | None:
     faq = await get_faq(tenant_id, kb_id, faq_id)
     if faq is None:
         return None
@@ -692,6 +698,11 @@ async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, ans
     if category is not None:
         sets.append("category = :category")
         params["category"] = category
+    if folder_id is not None:
+        if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
+            raise ValueError("所属文件夹不存在")
+        sets.append("folder_id = :folder_id")
+        params["folder_id"] = folder_id
     if sets:
         await _execute_write(
             f"UPDATE faq_pairs SET {', '.join(sets)} WHERE tenant_id = :tid AND kb_id = :kid AND id = :faq_id",
@@ -761,6 +772,17 @@ async def list_folders(tenant_id: int, kb_id: int) -> list[dict]:
         {"tid": tenant_id, "kid": kb_id},
     )
     return rows
+
+
+async def _validate_folder(tenant_id: int, kb_id: int, folder_id: int) -> bool:
+    """校验 folder_id 属于该租户该知识库；folder_id=0（根）总是合法。"""
+    if not folder_id:
+        return True
+    rows = await _execute_read(
+        "SELECT id FROM knowledge_folders WHERE tenant_id = :tid AND kb_id = :kid AND id = :fid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    return bool(rows)
 
 
 async def create_folder(tenant_id: int, kb_id: int, name: str, parent_id: int = 0, created_by=None) -> dict:

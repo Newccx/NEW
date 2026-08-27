@@ -51,3 +51,15 @@ def test_delete_folder_blocked(monkeypatch):
     res = client.delete("/api/v1/knowledge/bases/1/folders/1", headers=_admin_headers())
     assert res.status_code == 400
     assert "子文件夹" in res.json()["detail"]
+
+
+def test_delete_folder_not_found(monkeypatch):
+    from app.routers import knowledge
+    async def fake_delete(tid, kid, fid):
+        return {"deleted": False, "reason": ""}
+    monkeypatch.setattr(knowledge.knowledge_service, "delete_folder", fake_delete)
+
+    client = TestClient(app)
+    res = client.delete("/api/v1/knowledge/bases/1/folders/999", headers=_admin_headers())
+    assert res.status_code == 404
+    assert "文件夹不存在" in res.json()["detail"]

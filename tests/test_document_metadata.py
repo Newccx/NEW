@@ -17,9 +17,12 @@ def test_create_document_inserts_metadata(monkeypatch):
         return 1
     async def fake_index(*args, **kwargs):
         return None
+    async def fake_read(sql, params=None):
+        return [{"id": 3}]  # folder_id=3 存在
 
     monkeypatch.setattr(knowledge_service, "_insert_get_id", fake_insert)
     monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
     monkeypatch.setattr(knowledge_service, "_index_doc_chunks", fake_index)
 
     asyncio.run(knowledge_service.create_document(
@@ -37,8 +40,7 @@ def test_create_document_inserts_metadata(monkeypatch):
 def test_update_document_records_updated_by(monkeypatch):
     captured = {}
     async def fake_read(sql, params=None):
-        return [{"id": 1, "kb_id": 1, "title": "t", "content": "c",
-                 "category": "", "tags": "", "status": "active"}]
+        return [{"id": 5}]  # folder_id=5 存在
     async def fake_write(sql, params=None):
         captured["sql"] = sql
         captured["params"] = params
@@ -48,6 +50,7 @@ def test_update_document_records_updated_by(monkeypatch):
     async def fake_get(tid, kid, did):
         return {"id": 1, "kb_id": 1, "title": "t", "content": "c", "category": "", "tags": ""}
     monkeypatch.setattr(knowledge_service, "get_document", fake_get)
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
     monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
 
     asyncio.run(knowledge_service.update_document(
