@@ -364,6 +364,47 @@ async def delete_folder(kb_id: int, folder_id: int, user_info: dict = Depends(re
     return {"status": "ok", "message": "文件夹已删除"}
 
 
+# ─────────────────────── 图片 ───────────────────────
+
+_IMAGE_MIME_WHITELIST = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+
+@router.post("/bases/{kb_id}/images")
+async def upload_image(kb_id: int, file: UploadFile = File(...), caption: str = Form(""),
+                       folder_id: int = Form(0), user_info: dict = Depends(require_knowledge_admin)):
+    if (file.content_type or "") not in _IMAGE_MIME_WHITELIST:
+        raise HTTPException(status_code=400, detail="仅支持 jpg/png/webp/gif 图片")
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="图片内容为空")
+    max_bytes = settings.knowledge_max_upload_mb * 1024 * 1024
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=400, detail=f"图片大小超过 {settings.knowledge_max_upload_mb}MB 上限")
+    result = await knowledge_service.create_image(
+        user_info["tenant_id"], kb_id, data, mime_type=file.content_type,
+        caption=caption, folder_id=folder_id, created_by=user_info.get("user_id"),
+    )
+    return {"status": "ok", **result}
+
+
+@router.post("/images/search")
+async def search_images(mode: str = Form("text_to_image"), query: str = Form(""),
+                        image: UploadFile = File(None), kb_ids: str = Form(""),
+                        top_k: int = Form(5), user_info: dict = Depends(require_knowledge_admin)):
+    import base64
+    image_base64 = ""
+    image_mime = "image/jpeg"
+    if image is not None:
+        image_mime = image.content_type or "image/jpeg"
+        image_base64 = base64.b64encode(await image.read()).decode()
+    kb_id_list = [int(x) for x in kb_ids.split(",") if x.strip().isdigit()] or None
+    result = await knowledge_service.search_images(
+        user_info["tenant_id"], kb_id_list, query=query,
+        image_base64=image_base64, image_mime=image_mime, mode=mode, top_k=top_k,
+    )
+    return result
+
+
 # ─────────────────────── 分类 / 检索 ───────────────────────
 
 
