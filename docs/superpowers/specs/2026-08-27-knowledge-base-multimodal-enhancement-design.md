@@ -68,7 +68,7 @@
 ```
 用户 query
   ├─ ① FAQ 三级精确召回（Redis 热点 → 标准问 → 别名）     ← 不变
-  ├─ ② Milvus 粗召回：top_k 放大到 2×N（如 20）             ← 由 5 放大
+  ├─ ② Milvus 粗召回：top_k 放大到 search_top_k × 2（默认 5 → 10）  ← 由 5 放大
   ├─ ③ rerank 精排：候选列表 → rerank 模型 → 相关性分数     ← 新增
   └─ ④ 溯源组装：chunk 反查 MySQL 补齐引用信息              ← 新增
 ```
