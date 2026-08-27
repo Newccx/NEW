@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from app.config import settings
 from app.logging_config import setup_logging
 from app.middleware import RequestLoggingMiddleware, ExceptionHandlerMiddleware
-from app.routers import health, query, report, write, rag, admin, workflow, frontend, admin_config, auth, sessions, tasks, knowledge
+from app.routers import health, query, report, write, admin, workflow, frontend, admin_config, auth, sessions, tasks, knowledge
 from app.tools.registry import ToolExecutor
 
 # 配置日志
@@ -40,18 +40,15 @@ async def lifespan(app: FastAPI):
     # 注册工具
     from app.tools.registry import tool_registry
     from app.tools.database_tool import DatabaseTool
-    from app.tools.search_tool import SearchTool
     from app.tools.time_tool import TimeTool
     from app.tools.weather_tool import WeatherTool
     from app.tools.report_templates import report_template_engine
 
     db_tool = DatabaseTool()
-    search_tool = SearchTool()
     time_tool = TimeTool()
     weather_tool = WeatherTool()
 
     tool_registry.register("query_tool", db_tool.execute, "查询数据库", permission_level="medium", risk_level="medium")
-    tool_registry.register("knowledge_tool", search_tool.execute, "知识检索", permission_level="low", risk_level="low")
     tool_registry.register("time_tool", time_tool.execute, "实时时间查询", permission_level="low", risk_level="low")
     tool_registry.register("weather_tool", weather_tool.execute, "实时天气查询", permission_level="low", risk_level="low")
     logger.info(f"工具注册完成: {len(tool_registry.list_tools())} 个工具")
@@ -111,7 +108,6 @@ app.include_router(health.router, tags=["健康检查"])
 app.include_router(query.router, prefix="/api/v1", tags=["查询"])
 app.include_router(report.router, prefix="/api/v1", tags=["报表"])
 app.include_router(write.router, prefix="/api/v1", tags=["单据"])
-app.include_router(rag.router, prefix="/api/v1", tags=["知识检索"])
 app.include_router(admin.router, prefix="/api/v1", tags=["管理"])
 app.include_router(admin_config.router, prefix="/api/v1", tags=["配置中心"])
 app.include_router(auth.router, prefix="/api/v1", tags=["认证"])

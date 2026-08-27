@@ -94,13 +94,6 @@ SET @sql := IF(@col_exists = 0,
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
-SET @col_exists := (SELECT COUNT(*) FROM information_schema.COLUMNS
-    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'knowledge_base' AND COLUMN_NAME = 'permission_scope');
-SET @sql := IF(@col_exists = 0,
-    'ALTER TABLE knowledge_base ADD COLUMN permission_scope VARCHAR(100) NOT NULL DEFAULT ''all'' COMMENT ''权限范围：all/角色/部门，逗号分隔'' AFTER category',
-    'SELECT 1');
-PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
-
 -- ============================================================
 -- 种子数据（ON DUPLICATE KEY UPDATE 幂等）
 -- ============================================================

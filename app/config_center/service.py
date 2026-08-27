@@ -640,27 +640,5 @@ class ConfigService:
             trace_id=get_trace_id(),
         )
 
-    # ---------- 知识库（复用 rag_tool 逻辑） ----------
-
-    async def list_knowledge(self, keyword: str = "", category: str = "") -> list[dict]:
-        """列出知识库条目"""
-        async for session in get_session():
-            conditions = []
-            params = {}
-            if keyword:
-                conditions.append("(title LIKE :kw OR content LIKE :kw OR tags LIKE :kw)")
-                params["kw"] = f"%{keyword}%"
-            if category:
-                conditions.append("category = :category")
-                params["category"] = category
-            where = " AND ".join(conditions) if conditions else "1=1"
-            result = await session.execute(
-                text(f"SELECT * FROM knowledge_base WHERE {where} ORDER BY id DESC LIMIT 200"),
-                params,
-            )
-            return [dict(row) for row in result.mappings().all()]
-        return []
-
-
 # 全局实例
 config_service = ConfigService()

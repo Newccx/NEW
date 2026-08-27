@@ -56,7 +56,6 @@ class Settings(BaseSettings):
     # Milvus 向量数据库配置
     milvus_host: str = "172.177.3.43"
     milvus_port: int = 19530
-    milvus_collection: str = "knowledge_base"
     milvus_dim: int = 1024  # 向量维度（BAAI/bge-large-zh-v1.5 = 1024）
 
     # Embedding 配置（从环境变量读取，不硬编码敏感信息）

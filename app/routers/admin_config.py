@@ -1,7 +1,7 @@
 """配置管理与后台运营中心（设计文档 §5.12）
 
 端点前缀：/api/v1/admin/config
-6 个 Tab：模型与路由 / 知识库 / 工具与风险 / 数据源 / 限流与配额 / 保留期
+5 个 Tab：模型与路由 / 工具与风险 / 数据源 / 限流与配额 / 保留期
 + 审计日志查看
 
 统一机制：
@@ -185,47 +185,7 @@ async def delete_model_route(task_type: str, ctx: dict = Depends(get_admin_conte
     return {"status": "ok", "message": f"路由 {task_type} 已删除"}
 
 
-# ─────────────────────────── Tab2 知识库管理 ───────────────────────────
-
-class KnowledgeBody(BaseModel):
-    title: str
-    content: str = ""
-    category: str = "manual"
-    tags: str = ""
-    permission_scope: str = "all"
-
-
-@router.get("/admin/config/knowledge")
-async def list_knowledge(keyword: str = "", category: str = "", user_info: dict = Depends(require_admin)):
-    """列出知识库"""
-    items = await config_service.list_knowledge(keyword=keyword, category=category)
-    return {"status": "ok", "data": items}
-
-
-@router.post("/admin/config/knowledge")
-async def add_knowledge(body: KnowledgeBody, ctx: dict = Depends(get_admin_context)):
-    """新增知识条目"""
-    from app.tools.rag_tool import add_knowledge
-    result = await add_knowledge(title=body.title, content=body.content, category=body.category, tags=body.tags)
-    await config_service.audit("config.knowledge.create", ctx, {}, body.model_dump(), risk_level="low")
-    return result
-
-
-@router.delete("/admin/config/knowledge/{knowledge_id}")
-async def delete_knowledge(knowledge_id: int, ctx: dict = Depends(get_admin_context)):
-    """删除知识条目"""
-    from sqlalchemy import text
-    from app.db.session import get_session
-    async for session in get_session():
-        await session.execute(
-            text("DELETE FROM knowledge_base WHERE id = :id"), {"id": knowledge_id}
-        )
-        await session.commit()
-    await config_service.audit("config.knowledge.delete", ctx, {"id": knowledge_id}, {}, risk_level="low")
-    return {"status": "ok", "message": f"知识条目 #{knowledge_id} 已删除"}
-
-
-# ─────────────────────────── Tab3 工具与风险策略 ───────────────────────────
+# ─────────────────────────── Tab2 工具与风险策略 ───────────────────────────
 
 @router.get("/admin/config/tools")
 async def list_tools(user_info: dict = Depends(require_admin)):
@@ -541,7 +501,6 @@ def _render_config_page() -> str:
         </div>
         <div class="tabs" id="tabs">
             <div class="tab active" data-tab="model">模型与路由</div>
-            <div class="tab" data-tab="knowledge">知识库</div>
             <div class="tab" data-tab="tools">工具与风险</div>
             <div class="tab" data-tab="datasource">数据源</div>
             <div class="tab" data-tab="ratelimit">限流与配额</div>
@@ -570,17 +529,6 @@ def _render_config_page() -> str:
                     <h3>模型路由</h3>
                     <button class="btn btn-default" onclick="openRouteModal()">+ 新增路由</button>
                     <table id="routes-table"><thead><tr><th>任务类型</th><th>主模型</th><th>备用模型</th><th>敏感级别</th><th>优先级</th><th>启用</th><th>操作</th></tr></thead><tbody></tbody></table>
-                </div>
-            </div>
-            <div class="panel" id="panel-knowledge">
-                <div class="card">
-                    <h3>知识库管理</h3>
-                    <div class="form-row">
-                        <div class="field"><label>搜索</label><input id="kw-search" placeholder="标题/内容/标签"></div>
-                        <div class="field"><label>分类</label><select id="kw-category"><option value="">全部</option><option value="manual">手册</option><option value="rule">规则</option><option value="faq">FAQ</option></select></div>
-                        <div style="align-self:flex-end"><button class="btn" onclick="searchKnowledge()">搜索</button><button class="btn btn-success" onclick="openKnowledgeModal()">+ 新增</button></div>
-                    </div>
-                    <table id="knowledge-table"><thead><tr><th>ID</th><th>标题</th><th>分类</th><th>标签</th><th>权限范围</th><th>操作</th></tr></thead><tbody></tbody></table>
                 </div>
             </div>
             <div class="panel" id="panel-tools">
@@ -673,9 +621,9 @@ def _render_config_page() -> str:
 
         <script>
             const BASE = '/api/v1/admin/config';
-            const TOKEN = 'Bearer ' + (localStorage.getItem('token') || '');
+            const TOKEN = 'Bearer ' + (localStorage.getItem('agent_zs_token') || '');
             // 未登录则跳转
-            if (!localStorage.getItem('token')) { window.location.href = '/login'; }
+            if (!localStorage.getItem('agent_zs_token')) { window.location.href = '/login'; }
             const $ = id => document.getElementById(id);
             let pendingRequestId = null;
             let pendingConfirmData = null;
@@ -697,7 +645,6 @@ def _render_config_page() -> str:
             });
             const loaders = {
                 model: () => { loadLLM(); loadRoutes(); },
-                knowledge: searchKnowledge,
                 tools: loadTools,
                 datasource: () => { loadDatasources(); loadChangeRequests(); },
                 ratelimit: loadRateLimits,
@@ -760,36 +707,6 @@ def _render_config_page() -> str:
                 const pm = prompt('主模型 (默认 deepseek-chat):') || 'deepseek-chat';
                 await api('/model-routes/' + tt, 'PUT', { primary_model: pm, fallback_models: [], sensitivity_level: 'normal', enabled: true, priority: 100 });
                 loadRoutes();
-            }
-
-            // ---- 知识库 ----
-            async function searchKnowledge() {
-                const kw = $('kw-search').value;
-                const cat = $('kw-category').value;
-                const d = await api('/knowledge?keyword=' + encodeURIComponent(kw) + '&category=' + encodeURIComponent(cat));
-                const tb = $('knowledge-table').querySelector('tbody');
-                tb.innerHTML = (d.data || []).map(k => `
-                    <tr>
-                        <td>${k.id}</td>
-                        <td>${k.title || ''}</td>
-                        <td>${k.category || ''}</td>
-                        <td>${k.tags || ''}</td>
-                        <td>${k.permission_scope || 'all'}</td>
-                        <td><button class="btn btn-default" onclick="deleteKnowledge(${k.id})">删除</button></td>
-                    </tr>`).join('');
-            }
-            async function openKnowledgeModal() {
-                const title = prompt('标题:');
-                if (!title) return;
-                const content = prompt('内容:');
-                const category = prompt('分类 (manual/rule/faq):') || 'manual';
-                await api('/knowledge', 'POST', { title, content, category, tags: '', permission_scope: 'all' });
-                searchKnowledge();
-            }
-            async function deleteKnowledge(id) {
-                if (!confirm('确认删除知识条目 #' + id + '?')) return;
-                await api('/knowledge/' + id, 'DELETE');
-                searchKnowledge();
             }
 
             // ---- 工具与风险 ----

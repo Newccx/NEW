@@ -17,7 +17,7 @@ import unicodedata
 from sqlalchemy import text
 
 from app.config import settings
-from app.tools.search_tool import get_embedding
+from app.tools.embedding import get_embedding
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ _milvus_ready = False
 
 
 def _get_milvus():
-    """惰性获取 MilvusClient（同步客户端，参考 search_tool.py 用法）"""
+    """惰性获取 MilvusClient（同步客户端）"""
     global _milvus_client
     if _milvus_client is None:
         from pymilvus import MilvusClient

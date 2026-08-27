@@ -408,7 +408,7 @@ async def knowledge_page():
     <div class="toast" id="toast"></div>
 
     <script>
-        const token = localStorage.getItem('token');
+        const token = localStorage.getItem('agent_zs_token');
         if (!token) window.location.href = '/login';
         const API = '/api/v1/knowledge';
         let currentTab = 'docs';
@@ -427,7 +427,7 @@ async def knowledge_page():
         async function api(path, options) {
             const res = await fetch(API + path, options ? Object.assign({}, options, { headers: authHeaders(options.headers) }) : { headers: authHeaders() });
             const data = await res.json().catch(() => ({}));
-            if (res.status === 401) { localStorage.removeItem('token'); window.location.href = '/login'; throw new Error('登录已过期，请重新登录'); }
+            if (res.status === 401) { localStorage.removeItem('agent_zs_token'); window.location.href = '/login'; throw new Error('登录已过期，请重新登录'); }
             if (res.status === 403) { alert('无知识库管理权限'); throw new Error('forbidden'); }
             if (!res.ok) {
                 const msg = (data.detail && typeof data.detail === 'object') ? (data.detail.message || JSON.stringify(data.detail)) : (data.message || data.detail);
@@ -514,7 +514,7 @@ async def knowledge_page():
             fd.append('category', document.getElementById('fCategory').value);
             const res = await fetch(API + '/bases/' + kbId + '/docs/upload', { method: 'POST', headers: authHeaders(), body: fd });
             const data = await res.json().catch(() => ({}));
-            if (res.status === 401) { localStorage.removeItem('token'); window.location.href = '/login'; return; }
+            if (res.status === 401) { localStorage.removeItem('agent_zs_token'); window.location.href = '/login'; return; }
             if (!res.ok) {
                 const msg = (data.detail && typeof data.detail === 'object') ? (data.detail.message || '上传失败') : (data.message || data.detail || '上传失败');
                 return alert(msg);

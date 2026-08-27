@@ -54,9 +54,6 @@ class FakeConfigService:
     def known_task_types(self):
         return ["query", "report", "knowledge"]
 
-    async def list_knowledge(self, keyword="", category=""):
-        return []
-
     async def list_tool_policies(self):
         return {"tools": [{"name": "query_tool", "description": "查询", "permission_level": "medium",
                            "risk_level": "medium", "need_confirm": False, "timeout": 30,
