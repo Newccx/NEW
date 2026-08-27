@@ -57,6 +57,10 @@ class DocUpdate(BaseModel):
     file_type: Optional[str] = None
 
 
+class ChunkRecommendBody(BaseModel):
+    content: str
+
+
 class StatusBody(BaseModel):
     status: str
 
@@ -170,6 +174,12 @@ async def create_document(kb_id: int, body: DocCreate, user_info: dict = Depends
         return {"status": "ok", **result}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/bases/{kb_id}/docs/chunk-recommend")
+async def recommend_chunk(kb_id: int, body: ChunkRecommendBody, user_info: dict = Depends(require_knowledge_admin)):
+    result = await knowledge_service.recommend_chunk_method(body.content)
+    return {"status": "ok", **result}
 
 
 @router.post("/bases/{kb_id}/docs/upload")

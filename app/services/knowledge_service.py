@@ -10,6 +10,7 @@
 """
 
 import hashlib
+import json
 import os
 import logging
 import re
@@ -330,6 +331,83 @@ def _build_chunk_rows(content: str, chunk_size: int, chunk_method: str) -> list[
         return chunk_parent_child(content, parent_size=chunk_size, child_size=max(200, chunk_size // 3))
     texts = chunk_text(content, chunk_size, chunk_method)
     return [{"chunk_index": i, "parent_chunk_index": -1, "content": t, "to_index": True} for i, t in enumerate(texts)]
+
+
+# ─────────────────────── 分割方式推荐 ───────────────────────
+
+_CHUNK_METHODS = {"paragraph", "fixed", "markdown", "parent_child"}
+
+_RECOMMEND_PROMPT = """你是文档切块策略分析助手。请分析下面这份文档正文的结构特征（是否有 Markdown 标题、段落结构是否清晰、平均段落长度、是否需要大上下文父子分块），从以下 4 种分割方式中选择最合适的一种：
+- paragraph：段落聚合切块（适合结构清晰、按空行分段的普通文本）
+- fixed：固定长度切块（适合无明显段落结构的连续文本）
+- markdown：Markdown 标题切段（适合含多级 # 标题的 Markdown 文档）
+- parent_child：父子分块（适合需要大上下文、子块检索父块返回的长文档）
+
+只输出一个 JSON 对象，不要输出任何其它文字：
+{{"method": "...", "reason": "...", "chunk_size": <正整数>}}
+
+文档正文：
+{content}
+"""
+
+
+def _extract_json(text: str) -> dict | None:
+    """从 LLM 返回文本中提取第一个 JSON 对象。容忍反引号围栏或前后缀文字。"""
+    if not text:
+        return None
+    # 去掉 ```json ... ``` 反引号围栏
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1)
+    else:
+        # 提取第一个 { ... }（括号匹配，容忍嵌套），否则放弃
+        start = text.find("{")
+        if start == -1:
+            return None
+        depth = 0
+        for i in range(start, len(text)):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    text = text[start:i + 1]
+                    break
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+async def recommend_chunk_method(content: str) -> dict:
+    """调用 LLM 推荐分割方式，返回 {"method", "reason", "chunk_size"}。失败降级 paragraph。
+
+    确定性优先：LLM 只做推荐，实际切块由确定性代码执行；LLM 失败必须降级，绝不抛异常。
+    """
+    fallback = {"method": "paragraph", "reason": "", "chunk_size": settings.knowledge_chunk_size}
+    try:
+        snippet = (content or "")[:4000]
+        prompt = _RECOMMEND_PROMPT.format(content=snippet)
+        from app.agent.llm_client import llm_client
+        raw = await llm_client.chat(prompt)
+        data = _extract_json(raw)
+        if not isinstance(data, dict):
+            raise ValueError("LLM 返回无法解析为 JSON 对象")
+        method = data.get("method")
+        chunk_size = data.get("chunk_size")
+        if method not in _CHUNK_METHODS:
+            raise ValueError(f"非法分割方式: {method}")
+        if not isinstance(chunk_size, int) or isinstance(chunk_size, bool) or chunk_size <= 0:
+            raise ValueError(f"非法 chunk_size: {chunk_size}")
+        return {
+            "method": method,
+            "reason": str(data.get("reason") or ""),
+            "chunk_size": chunk_size,
+        }
+    except Exception as e:
+        logger.warning(f"分割方式推荐失败，降级 paragraph: {e}")
+        return fallback
 
 
 # ─────────────────────── 知识库 ───────────────────────
