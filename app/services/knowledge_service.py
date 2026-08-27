@@ -17,7 +17,7 @@ import unicodedata
 from sqlalchemy import text
 
 from app.config import settings
-from app.tools.embedding import get_embedding
+from app.tools.embedding import get_embedding, rerank
 
 logger = logging.getLogger(__name__)
 
@@ -971,7 +971,7 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
             if exact:
                 return {"status": "ok", "exact": exact, "chunks": []}
 
-    # 2. Milvus 向量召回
+    # 2. Milvus 向量粗召回（扩大到 top_k * 2，供 rerank 精排）
     chunks = []
     try:
         vector = await get_embedding(query, settings.milvus_dim)
@@ -979,25 +979,41 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
             raise RuntimeError("Milvus 集合不可用")
         client = _get_milvus()
         filter_expr = _build_filter(tenant_id, kb_ids, source_type)
+        recall_k = max(top_k * 2, top_k)
         results = client.search(
             collection_name=settings.knowledge_milvus_collection,
             data=[vector],
-            limit=top_k,
+            limit=recall_k,
             filter=filter_expr,
-            output_fields=["source_type", "source_id", "kb_id", "title", "content", "answer", "category"],
+            output_fields=["source_type", "source_id", "kb_id", "chunk_index", "title", "content", "answer", "category"],
         )
+        raw_chunks = []
         for hit in results[0]:
             entity = hit.get("entity", {})
-            chunks.append({
+            raw_chunks.append({
                 "source_type": entity.get("source_type"),
                 "source_id": entity.get("source_id"),
                 "kb_id": entity.get("kb_id"),
+                "chunk_index": entity.get("chunk_index"),
                 "title": entity.get("title", ""),
                 "content": entity.get("content", ""),
                 "answer": entity.get("answer", ""),
                 "category": entity.get("category", ""),
                 "score": float(hit.get("distance", 0)),
             })
+
+        # 3. rerank 精排（不可用则保留 Milvus 距离排序）
+        rerank_scores = await rerank(query, [c["content"] for c in raw_chunks])
+        if rerank_scores is not None and len(rerank_scores) == len(raw_chunks):
+            for c, s in zip(raw_chunks, rerank_scores):
+                c["score"] = s
+            raw_chunks.sort(key=lambda c: c["score"], reverse=True)
+
+        # 4. 溯源组装 + 取前 top_k
+        top = raw_chunks[:top_k]
+        for c in top:
+            c["source"] = await _resolve_source_meta(tenant_id, c)
+        chunks = top
     except Exception as e:
         logger.warning(f"向量检索失败: {e}")
         chunks = []
