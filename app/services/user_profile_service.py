@@ -37,37 +37,30 @@ async def get_profile(tenant_id: int, user_id: int) -> dict | None:
 async def upsert_profile(tenant_id: int, user_id: int, department: str | None = None,
                          role_name: str | None = None, interests: list | None = None,
                          profile: dict | None = None) -> dict:
-    """写入/更新用户画像（部分更新，仅更新传入字段）。"""
-    sets, params = [], {"tid": tenant_id, "uid": user_id}
+    """写入/更新用户画像（部分更新，仅更新传入字段）。
+
+    单语句 INSERT ... ON DUPLICATE KEY UPDATE，原子且不依赖 rowcount 语义。
+    """
+    updates = {}
     if department is not None:
-        sets.append("department = :department")
-        params["department"] = department
+        updates["department"] = department
     if role_name is not None:
-        sets.append("role_name = :role_name")
-        params["role_name"] = role_name
+        updates["role_name"] = role_name
     if interests is not None:
-        sets.append("interests = :interests")
-        params["interests"] = json.dumps(interests, ensure_ascii=False)
+        updates["interests"] = json.dumps(interests, ensure_ascii=False)
     if profile is not None:
-        sets.append("profile = :profile")
-        params["profile"] = json.dumps(profile, ensure_ascii=False)
-    if not sets:
+        updates["profile"] = json.dumps(profile, ensure_ascii=False)
+    if not updates:
         return {"status": "noop"}
 
-    # 先尝试更新，无影响行则插入（避免依赖 MySQL ON DUPLICATE KEY 的具体行为）
-    affected = await _execute_write(
-        f"UPDATE user_profile SET {', '.join(sets)} WHERE tenant_id = :tid AND user_id = :uid",
-        params,
+    cols = ["tenant_id", "user_id"] + list(updates.keys())
+    placeholders = [f":{c}" for c in cols]
+    on_dup = ", ".join([f"{c} = VALUES({c})" for c in updates.keys()])
+    sql = (
+        f"INSERT INTO user_profile ({', '.join(cols)}) "
+        f"VALUES ({', '.join(placeholders)}) "
+        f"ON DUPLICATE KEY UPDATE {on_dup}"
     )
-    if affected == 0:
-        cols = ["tenant_id", "user_id"] + [s.split(" =")[0] for s in sets]
-        vals = [f":{c}" for c in cols]
-        insert_params = {"tenant_id": tenant_id, "user_id": user_id}
-        for s in sets:
-            key = s.split(" =")[0]
-            insert_params[key] = params[key]
-        await _execute_write(
-            f"INSERT INTO user_profile ({', '.join(cols)}) VALUES ({', '.join(vals)})",
-            insert_params,
-        )
+    params = {"tenant_id": tenant_id, "user_id": user_id, **updates}
+    await _execute_write(sql, params)
     return {"status": "ok"}

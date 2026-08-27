@@ -31,21 +31,20 @@ def test_upsert_profile_calls_write(monkeypatch):
     monkeypatch.setattr(user_profile_service, "_execute_write", fake_write)
 
     asyncio.run(user_profile_service.upsert_profile(1, 5, department="采购部", role_name="采购员"))
-    assert "user_profile" in captured["sql"]
+    assert "INSERT INTO user_profile" in captured["sql"]
+    assert "ON DUPLICATE KEY UPDATE" in captured["sql"]
+    assert captured["params"]["tenant_id"] == 1
+    assert captured["params"]["user_id"] == 5
     assert captured["params"]["department"] == "采购部"
     assert captured["params"]["role_name"] == "采购员"
 
 
-def test_upsert_profile_inserts_when_no_row(monkeypatch):
-    calls = []
+def test_upsert_profile_noop_when_empty(monkeypatch):
+    called = []
     async def fake_write(sql, params=None):
-        calls.append({"sql": sql, "params": params})
-        return 0 if len(calls) == 1 else 1  # 第一次 UPDATE 无影响行→0，第二次 INSERT→1
+        called.append(1)
     monkeypatch.setattr(user_profile_service, "_execute_write", fake_write)
 
-    asyncio.run(user_profile_service.upsert_profile(1, 5, department="采购部"))
-    assert len(calls) == 2
-    assert "INSERT INTO user_profile" in calls[1]["sql"]
-    assert "tenant_id" in calls[1]["params"]  # 键是全名而非 tid，验证修复
-    assert calls[1]["params"]["tenant_id"] == 1
-    assert calls[1]["params"]["department"] == "采购部"
+    result = asyncio.run(user_profile_service.upsert_profile(1, 5))
+    assert result == {"status": "noop"}
+    assert called == []
