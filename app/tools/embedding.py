@@ -13,12 +13,15 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
-async def get_embedding(text: str, dim: int = 1024) -> list[float]:
-    """调用 Embedding API 将文本转为向量（模块级，供知识库服务复用）
+async def get_embedding(text: str = "", dim: int = 1024, image_base64: str = "",
+                        image_mime: str = "image/jpeg") -> list[float]:
+    """调用 Embedding API 将文本或图片转为向量（模块级，供知识库服务复用）
 
     Args:
         text: 待向量化文本
-        dim: 返回向量维度（Embedding API 未配置或调用失败时返回该维度零向量）
+        dim: 返回向量维度（未配置/失败时返回该维度零向量）
+        image_base64: 图片 base64（非空时走多模态图片向量化，忽略 text）
+        image_mime: 图片 MIME 类型（如 image/png）
 
     Returns:
         list[float]: 向量
@@ -31,12 +34,18 @@ async def get_embedding(text: str, dim: int = 1024) -> list[float]:
         logger.warning("Embedding API 未配置，使用零向量占位")
         return [0.0] * dim
 
+    # 组装输入：图片走多模态 data URL，否则用文本
+    if image_base64:
+        input_payload = {"type": "image_url", "image_url": {"url": f"data:{image_mime};base64,{image_base64}"}}
+    else:
+        input_payload = text
+
     try:
         import httpx
         async with httpx.AsyncClient() as client:
             response = await client.post(
                 api_url,
-                json={"model": model, "input": text, "encoding_format": "float"},
+                json={"model": model, "input": input_payload, "encoding_format": "float"},
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
