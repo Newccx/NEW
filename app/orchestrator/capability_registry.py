@@ -28,6 +28,7 @@ registry = CapabilityRegistry((
     CapabilityDefinition(name="chat", handler="conversation"),
     CapabilityDefinition(name="describe_assistant", handler="assistant"),
     CapabilityDefinition(name="get_my_profile", handler="profile"),
+    CapabilityDefinition(name="set_preferred_name", required_entities=("preferred_name",), handler="profile"),
     CapabilityDefinition(name="get_my_permissions", handler="permissions"),
     CapabilityDefinition(name="get_my_orders", handler="my_orders"),
     CapabilityDefinition(

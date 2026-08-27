@@ -39,6 +39,11 @@ class ProfileCapabilityHandler:
             data=None, trace_id=trace_id,
         )
 
+    async def set_preferred_name(self, user_id: int, preferred_name: str, trace_id: str | None = None) -> CapabilityResult:
+        await user_memory.set_preferred_name(user_id, preferred_name)
+        return CapabilityResult(status="ok", capability="set_preferred_name",
+            message=f"好的，之后我叫你{preferred_name}。", data={"preferred_name": preferred_name}, trace_id=trace_id)
+
     async def get_my_permissions(self, user_id: int, trace_id: str | None = None) -> CapabilityResult:
         """每次调用实时加载权限与范围，并用确定性中文模板摘要。"""
         try:

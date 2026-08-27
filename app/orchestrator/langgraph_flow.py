@@ -264,6 +264,10 @@ async def profile_capability_node(state: AgentState) -> dict:
     from app.orchestrator.capability_handlers import profile_capability_handler
     if request.capability == "describe_assistant":
         result = await profile_capability_handler.describe_assistant(state.get("trace_id"))
+    elif request.capability == "set_preferred_name":
+        result = await profile_capability_handler.set_preferred_name(
+            state.get("user_id", 0), request.entities["preferred_name"], state.get("trace_id"),
+        )
     elif request.capability == "get_my_profile":
         result = await profile_capability_handler.get_my_profile(
             state.get("user_id", 0), state.get("trace_id"),
