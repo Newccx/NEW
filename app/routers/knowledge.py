@@ -494,307 +494,927 @@ async def knowledge_page():
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>知识库管理 - Agent-Zs</title>
-    <style>
-        :root {
-            --brand: #1677ff; --brand-dark: #0958d9; --brand-light: #e6f4ff;
-            --bg: #f5f6f8; --surface: #fff; --border: #e5e8ec;
-            --text: #1f2329; --muted: #8f959e; --danger: #f53f3f; --success: #00b42a;
-            --warning: #ff7d00; --radius: 8px;
-            --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.06);
-        }
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; }
-        .header { background: linear-gradient(135deg, #0b1e3d, #12315e 55%, #1677ff 140%); color: #fff; padding: 16px 28px; display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 100; }
-        .header h1 { font-size: 17px; font-weight: 600; }
-        .header a { color: #fff; text-decoration: none; font-size: 13px; opacity: .85; }
-        .container { max-width: 1180px; margin: 20px auto; padding: 0 20px; }
-        .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
-        .toolbar select { height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-        .btn { height: 36px; padding: 0 16px; border: 0; border-radius: var(--radius); background: var(--brand); color: #fff; font-weight: 600; cursor: pointer; }
-        .btn:hover { background: var(--brand-dark); }
-        .btn.ghost { background: #fff; color: var(--text); border: 1px solid var(--border); }
-        .btn.danger { background: var(--danger); }
-        .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
-        .tabs { display: flex; gap: 6px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
-        .tab { padding: 10px 20px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; font-weight: 500; }
-        .tab.active { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
-        .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 11px 14px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
-        th { background: #fafbfc; color: var(--muted); font-weight: 600; white-space: nowrap; }
-        tr:last-child td { border-bottom: 0; }
-        .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; }
-        .tag.active { color: var(--success); background: #e8ffea; }
-        .tag.disabled { color: var(--muted); background: #f0f1f3; }
-        .tag.indexed { color: var(--success); background: #e8ffea; }
-        .tag.indexing { color: var(--brand); background: var(--brand-light); }
-        .tag.pending { color: var(--warning); background: #fff3e6; }
-        .tag.failed { color: var(--danger); background: #ffece8; }
-        .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-        .empty { padding: 40px; text-align: center; color: var(--muted); }
-        .modal-mask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; align-items: center; justify-content: center; }
-        .modal-mask.show { display: flex; }
-        .modal { width: min(560px, calc(100vw - 32px)); background: #fff; border-radius: 12px; padding: 22px; max-height: 86vh; overflow-y: auto; }
-        .modal h3 { margin-bottom: 16px; font-size: 16px; }
-        .field { margin-bottom: 14px; }
-        .field label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 13px; }
-        .field input, .field textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--radius); font: inherit; outline: 0; }
-        .field textarea { min-height: 90px; resize: vertical; }
-        .field input:focus, .field textarea:focus { border-color: var(--brand); }
-        .modal-footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-        .toast { position: fixed; right: 20px; bottom: 20px; z-index: 300; padding: 12px 16px; border-radius: 8px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: none; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>知识库管理 - Agent-Zs</title>
+<style>
+    :root {
+        --brand: #1677ff;
+        --brand-hover: #4096ff;
+        --brand-active: #0958d9;
+        --brand-bg: #e6f4ff;
+        --success: #52c41a; --success-bg: #f6ffed;
+        --warning: #faad14; --warning-bg: #fffbe6;
+        --danger: #ff4d4f; --danger-bg: #fff1f0;
+        --text: rgba(0,0,0,.88);
+        --text-2: rgba(0,0,0,.65);
+        --text-3: rgba(0,0,0,.45);
+        --border: #f0f0f0;
+        --border-2: #e5e6eb;
+        --bg: #f5f6f8;
+        --surface: #fff;
+        --radius: 8px;
+        --radius-lg: 12px;
+        --shadow-sm: 0 1px 2px rgba(0,0,0,.03), 0 1px 6px rgba(0,0,0,.04);
+        --shadow: 0 6px 16px rgba(0,0,0,.08), 0 3px 6px rgba(0,0,0,.04);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6; }
+    a { color: inherit; text-decoration: none; }
+
+    .header { background: linear-gradient(120deg, #0b1e3d 0%, #12315e 55%, #1b4f9c 100%); color: #fff; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; position: sticky; top: 0; z-index: 100; }
+    .header .logo { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
+    .header .logo .dot { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg,#4096ff,#1677ff); display: flex; align-items: center; justify-content: center; font-size: 14px; }
+    .header .right { display: flex; align-items: center; gap: 16px; }
+    .header .right a { opacity: .85; font-size: 13px; }
+    .header .right a:hover { opacity: 1; }
+    .kb-switch { position: relative; }
+    .kb-switch select { appearance: none; background: rgba(255,255,255,.12); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; height: 32px; padding: 0 30px 0 12px; font-size: 13px; cursor: pointer; outline: none; }
+    .kb-switch select option { color: #333; }
+    .kb-switch::after { content: '▾'; position: absolute; right: 10px; top: 6px; pointer-events: none; font-size: 12px; color: #fff; }
+
+    .layout { display: flex; min-height: calc(100vh - 56px); }
+    .sidebar { width: 236px; background: var(--surface); border-right: 1px solid var(--border); padding: 16px 10px; flex-shrink: 0; }
+    .sidebar .side-title { font-size: 12px; color: var(--text-3); padding: 0 10px 8px; letter-spacing: .5px; }
+    .main { flex: 1; padding: 20px 24px; min-width: 0; }
+
+    .tree { list-style: none; }
+    .tree-item { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; color: var(--text-2); font-size: 13px; user-select: none; transition: background .15s, color .15s; }
+    .tree-item:hover { background: #f5f5f5; }
+    .tree-item.active { background: var(--brand-bg); color: var(--brand); font-weight: 500; }
+    .tree-item .arrow { width: 14px; font-size: 10px; color: var(--text-3); transition: transform .15s; flex-shrink: 0; }
+    .tree-item.open .arrow { transform: rotate(90deg); }
+    .tree-item .ico { width: 16px; text-align: center; flex-shrink: 0; }
+    .tree-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-item .cnt { font-size: 11px; color: var(--text-3); }
+    .tree-item.root { font-weight: 500; color: var(--text); }
+    .tree-item .fa { opacity: 0; color: var(--text-3); font-size: 12px; flex-shrink: 0; }
+    .tree-item:hover .fa { opacity: 1; }
+    .tree-item .fa:hover { color: var(--danger); }
+    .tree-children { list-style: none; padding-left: 18px; display: none; }
+    .tree-children.show { display: block; }
+    .side-add { display: flex; align-items: center; gap: 6px; margin: 12px 8px 0; height: 34px; border: 1px dashed var(--border-2); border-radius: 7px; color: var(--text-3); cursor: pointer; justify-content: center; font-size: 13px; transition: all .15s; }
+    .side-add:hover { color: var(--brand); border-color: var(--brand); }
+
+    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+    .tab { padding: 10px 2px; cursor: pointer; color: var(--text-2); font-weight: 500; border-bottom: 2px solid transparent; position: relative; bottom: -1px; transition: color .15s; }
+    .tab:hover { color: var(--brand); }
+    .tab.active { color: var(--brand); border-bottom-color: var(--brand); }
+
+    .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .toolbar .spacer { flex: 1; }
+    .search { position: relative; }
+    .search input { height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 8px; width: 220px; outline: none; font-size: 13px; transition: border .15s; }
+    .search input:focus { border-color: var(--brand); }
+    .search::before { content: '🔍'; position: absolute; left: 10px; top: 7px; font-size: 13px; opacity: .5; }
+
+    .btn { height: 34px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, box-shadow .15s; }
+    .btn:hover { background: var(--brand-hover); }
+    .btn:active { background: var(--brand-active); }
+    .btn.ghost { background: #fff; color: var(--text-2); border: 1px solid var(--border-2); }
+    .btn.ghost:hover { color: var(--brand); border-color: var(--brand); background: #fff; }
+    .btn.text { background: transparent; color: var(--brand); padding: 0 8px; }
+    .btn.text:hover { color: var(--brand-hover); background: var(--brand-bg); }
+    .btn.danger { background: #fff; color: var(--danger); border: 1px solid var(--border-2); }
+    .btn.danger:hover { color: #fff; background: var(--danger); border-color: var(--danger); }
+    .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
+    .card-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .card-head .t { font-weight: 600; font-size: 14px; }
+    .card-head .sub { color: var(--text-3); font-size: 12px; font-weight: 400; margin-left: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
+    th { background: #fafafa; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+    tbody tr { transition: background .12s; }
+    tbody tr:hover { background: #fafcff; }
+    tr:last-child td { border-bottom: 0; }
+    .cell-title { font-weight: 500; color: var(--text); }
+    .cell-sub { font-size: 12px; color: var(--text-3); }
+    .empty { padding: 48px; text-align: center; color: var(--text-3); }
+
+    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 4px; font-size: 12px; }
+    .tag.active { color: var(--success); background: var(--success-bg); }
+    .tag.disabled { color: var(--text-3); background: #f5f5f5; }
+    .tag.indexed { color: var(--success); background: var(--success-bg); }
+    .tag.indexing { color: var(--brand); background: var(--brand-bg); }
+    .tag.pending { color: var(--warning); background: var(--warning-bg); }
+    .tag.failed { color: var(--danger); background: var(--danger-bg); }
+    .tag.stale { color: var(--text-3); background: #f5f5f5; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+    .tag.indexed .dot { background: var(--success); }
+    .tag.pending .dot { background: var(--warning); }
+    .tag.indexing .dot { background: var(--brand); }
+    .tag.failed .dot { background: var(--danger); }
+
+    .row-actions { display: flex; gap: 2px; align-items: center; }
+
+    .mask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 200; align-items: center; justify-content: center; padding: 20px; }
+    .mask.show { display: flex; }
+    .modal { background: #fff; border-radius: var(--radius-lg); box-shadow: var(--shadow); width: 620px; max-width: 100%; max-height: 88vh; display: flex; flex-direction: column; animation: pop .18s ease; }
+    .modal.lg { width: 820px; }
+    @keyframes pop { from { transform: scale(.96); opacity: .6; } to { transform: scale(1); opacity: 1; } }
+    .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .modal-head .t { font-size: 15px; font-weight: 600; }
+    .modal-head .x { cursor: pointer; color: var(--text-3); font-size: 18px; line-height: 1; }
+    .modal-head .x:hover { color: var(--text); }
+    .modal-body { padding: 20px; overflow-y: auto; }
+    .modal-foot { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; }
+    .field { margin-bottom: 16px; }
+    .field label { display: block; margin-bottom: 6px; color: var(--text-2); font-size: 13px; }
+    .field input, .field textarea, .field select { width: 100%; padding: 8px 12px; border: 1px solid var(--border-2); border-radius: 8px; font: inherit; outline: none; transition: border .15s; }
+    .field textarea { min-height: 100px; resize: vertical; }
+    .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--brand); }
+    .field .hint { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+
+    .dropzone { border: 1.5px dashed var(--border-2); border-radius: var(--radius-lg); padding: 28px; text-align: center; color: var(--text-3); transition: all .18s; cursor: pointer; }
+    .dropzone:hover, .dropzone.drag { border-color: var(--brand); background: var(--brand-bg); color: var(--brand); }
+    .dropzone .big { font-size: 32px; margin-bottom: 8px; }
+    .dropzone .tip { font-size: 13px; }
+    .dropzone .sub { font-size: 12px; margin-top: 4px; color: var(--text-3); }
+
+    .file-list { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .file-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .file-item .row { display: flex; align-items: center; gap: 10px; }
+    .file-item .fico { width: 34px; height: 34px; border-radius: 8px; background: var(--brand-bg); display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+    .file-item .finfo { flex: 1; min-width: 0; }
+    .file-item .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-item .fmeta { font-size: 12px; color: var(--text-3); }
+    .file-item .fstatus { font-size: 12px; flex-shrink: 0; }
+    .file-item .fstatus.analyzing { color: var(--brand); animation: pulse 1s infinite; }
+    .file-item .fstatus.done { color: var(--success); }
+    @keyframes pulse { 0%,100%{opacity:.5;} 50%{opacity:1;} }
+    .reco { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+    .reco .grp { flex: 1; min-width: 160px; }
+    .reco .grp label { display: block; font-size: 12px; color: var(--text-3); margin-bottom: 4px; }
+    .reco .grp select, .reco .grp input { width: 100%; height: 32px; border: 1px solid var(--border-2); border-radius: 7px; padding: 0 8px; font-size: 13px; outline: none; }
+    .reco .reason { flex-basis: 100%; font-size: 12px; color: var(--text-2); background: #fafafa; border-radius: 7px; padding: 8px 10px; }
+    .reco .reason b { color: var(--brand); }
+    .method-badge { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 500; }
+
+    .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 16px; }
+    .img-card { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff; transition: box-shadow .15s, transform .15s; }
+    .img-card:hover { box-shadow: var(--shadow); transform: translateY(-2px); }
+    .img-thumb { height: 110px; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .img-thumb .ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 40px; }
+    .img-thumb .badge { position: absolute; top: 6px; left: 6px; }
+    .img-card .img-meta { padding: 8px 10px; }
+    .img-card .img-cap { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 6px; }
+    .img-card .img-foot { display: flex; align-items: center; justify-content: space-between; }
+    .img-card .img-foot .btn { height: 24px; padding: 0 8px; font-size: 12px; }
+    .ph-1 { background: linear-gradient(135deg,#e6f4ff,#bae0ff); } .ph-2 { background: linear-gradient(135deg,#fff7e6,#ffe7ba); }
+    .ph-3 { background: linear-gradient(135deg,#f6ffed,#d9f7be); } .ph-4 { background: linear-gradient(135deg,#fff0f6,#ffd6e7); }
+    .ph-5 { background: linear-gradient(135deg,#f9f0ff,#efdbff); } .ph-6 { background: linear-gradient(135deg,#e6fffb,#b5f5ec); }
+
+    .preview-body { display: flex; align-items: center; justify-content: center; background: #1a1a1a; min-height: 300px; border-radius: 8px; font-size: 64px; position: relative; overflow: hidden; }
+    .preview-meta { padding: 14px 0 0; display: flex; gap: 20px; color: var(--text-2); font-size: 13px; flex-wrap: wrap; }
+    .preview-meta b { color: var(--text); font-weight: 500; }
+
+    .desc-list { display: flex; flex-direction: column; }
+    .desc-row { display: flex; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .desc-row:last-child { border-bottom: 0; }
+    .desc-row .k { width: 120px; color: var(--text-3); flex-shrink: 0; }
+    .desc-row .v { flex: 1; color: var(--text); }
+    .stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .stat .n { font-size: 24px; font-weight: 600; }
+    .stat .l { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+
+    .toast { position: fixed; right: 20px; bottom: 20px; z-index: 400; padding: 10px 16px; border-radius: 8px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: none; font-size: 13px; }
+    .toast.show { display: block; }
+</style>
 </head>
 <body>
-    <div class="header">
-        <h1>知识库管理</h1>
-        <a href="/">返回聊天</a>
-    </div>
-    <div class="container">
-        <div class="toolbar">
+
+<div class="header">
+    <div class="logo"><span class="dot">📚</span> 知识库管理</div>
+    <div class="right">
+        <div class="kb-switch">
             <select id="kbSelect"><option value="">加载中...</option></select>
-            <button class="btn ghost" onclick="openBaseModal()">新建知识库</button>
         </div>
+        <a href="/">↩ 返回聊天</a>
+    </div>
+</div>
+
+<div class="layout">
+    <aside class="sidebar">
+        <div class="side-title">文件夹</div>
+        <ul class="tree" id="folderTree"></ul>
+        <div class="side-add" onclick="openFolderModal(0)">＋ 新建文件夹</div>
+    </aside>
+
+    <main class="main">
         <div class="tabs">
             <div class="tab active" data-tab="docs" onclick="switchTab('docs')">文档管理</div>
             <div class="tab" data-tab="faqs" onclick="switchTab('faqs')">FAQ 管理</div>
+            <div class="tab" data-tab="images" onclick="switchTab('images')">图片管理</div>
             <div class="tab" data-tab="settings" onclick="switchTab('settings')">知识库设置</div>
         </div>
-        <div id="tabDocs">
-            <div class="card" id="docsPanel"></div>
+
+        <div id="tab-docs">
+            <div class="toolbar">
+                <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
+                <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
+                <div class="spacer"></div>
+                <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
+            </div>
+            <div class="card">
+                <div class="card-head"><div><span class="t">文档列表</span><span class="sub" id="docFolderLabel">当前文件夹：全部文件</span></div></div>
+                <div id="docsPanel"></div>
+            </div>
         </div>
-        <div id="tabFaqs" style="display:none">
-            <div class="card" id="faqsPanel"></div>
+
+        <div id="tab-faqs" style="display:none">
+            <div class="toolbar">
+                <button class="btn ghost" onclick="openFaqModal(0)">＋ 新增 FAQ</button>
+                <div class="spacer"></div>
+                <div class="search"><input id="faqSearch" placeholder="搜索标准问 / 答案" oninput="renderFaqs()"></div>
+            </div>
+            <div class="card">
+                <div class="card-head"><div><span class="t">FAQ 列表</span><span class="sub" id="faqFolderLabel">当前文件夹：全部文件</span></div></div>
+                <div id="faqsPanel"></div>
+            </div>
         </div>
-        <div id="tabSettings" style="display:none">
-            <div class="card" id="settingsPanel"></div>
+
+        <div id="tab-images" style="display:none">
+            <div class="toolbar">
+                <button class="btn" onclick="openImageUpload()">⬆ 上传图片</button>
+                <div class="spacer"></div>
+                <div class="search"><input id="imgSearch" placeholder="搜索图片描述" oninput="renderImages()"></div>
+            </div>
+            <div class="card">
+                <div class="img-grid" id="imgGrid"></div>
+            </div>
+        </div>
+
+        <div id="tab-settings" style="display:none">
+            <div class="stat-grid">
+                <div class="stat"><div class="n" id="statDocs">0</div><div class="l">文档总数</div></div>
+                <div class="stat"><div class="n" id="statChunks">0</div><div class="l">分块总数</div></div>
+                <div class="stat"><div class="n" id="statFaqs">0</div><div class="l">FAQ 问答对</div></div>
+                <div class="stat"><div class="n" id="statImages">0</div><div class="l">图片素材</div></div>
+            </div>
+            <div class="card">
+                <div class="card-head"><div><span class="t">基本信息</span></div></div>
+                <div style="padding:6px 20px 16px">
+                    <div class="desc-list">
+                        <div class="desc-row"><span class="k">知识库名称</span><span class="v" id="baseName">-</span></div>
+                        <div class="desc-row"><span class="k">描述</span><span class="v" id="baseDesc">-</span></div>
+                        <div class="desc-row"><span class="k">向量模型</span><span class="v" id="baseModel">-</span></div>
+                        <div class="desc-row"><span class="k">创建人</span><span class="v" id="baseCreator">-</span></div>
+                        <div class="desc-row"><span class="k">最后更新人</span><span class="v" id="baseUpdater">-</span></div>
+                        <div class="desc-row"><span class="k">创建时间</span><span class="v" id="baseCreatedAt">-</span></div>
+                        <div class="desc-row"><span class="k">更新时间</span><span class="v" id="baseUpdatedAt">-</span></div>
+                        <div class="desc-row"><span class="k">状态</span><span class="v" id="baseStatus">-</span></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- 批量上传弹窗（含 LLM 分割建议） -->
+<div class="mask" id="batchMask">
+    <div class="modal lg">
+        <div class="modal-head"><div class="t">批量上传文档</div><div class="x" onclick="closeModal('batchMask')">×</div></div>
+        <div class="modal-body">
+            <div class="dropzone" id="dropzone" onclick="pickFiles()">
+                <div class="big">📂</div>
+                <div class="tip">点击选择 或 拖拽文件到此处</div>
+                <div class="sub">支持 .txt / .md，可多选</div>
+            </div>
+            <input type="file" id="batchFileInput" multiple accept=".txt,.md" style="display:none">
+            <div class="file-list" id="batchFileList"></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('batchMask')">取消</button>
+            <button class="btn" id="batchConfirmBtn" onclick="confirmBatch()" disabled>确认入库</button>
         </div>
     </div>
+</div>
 
-    <div class="modal-mask" id="modal">
-        <div class="modal" id="modalBody"></div>
+<!-- 新增/编辑文档弹窗 -->
+<div class="mask" id="docMask">
+    <div class="modal">
+        <div class="modal-head"><div class="t" id="docMaskTitle">新增文档</div><div class="x" onclick="closeModal('docMask')">×</div></div>
+        <div class="modal-body">
+            <div class="field"><label>标题</label><input id="docTitle" placeholder="请输入文档标题"></div>
+            <div class="field"><label>分类</label><input id="docCategory" placeholder="如：产品 / 采购 / 财务"></div>
+            <div class="field"><label>标签（逗号分隔）</label><input id="docTags" placeholder="如：手册, 操作, v3"></div>
+            <div class="field"><label>分块方式</label><select id="docChunkMethod"></select></div>
+            <div class="field"><label>所属文件夹</label><select id="docFolder"></select></div>
+            <div class="field"><label>正文</label><textarea id="docContent" placeholder="粘贴文档正文…" style="min-height:160px"></textarea></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('docMask')">取消</button>
+            <button class="btn" onclick="saveDoc()">保存</button>
+        </div>
     </div>
-    <div class="toast" id="toast"></div>
+</div>
 
-    <script>
-        const token = localStorage.getItem('agent_zs_token');
-        if (!token) window.location.href = '/login';
-        const API = '/api/v1/knowledge';
-        let currentTab = 'docs';
-        let kbId = null;
-        let bases = [];
+<!-- 新增/编辑 FAQ 弹窗 -->
+<div class="mask" id="faqMask">
+    <div class="modal">
+        <div class="modal-head"><div class="t" id="faqMaskTitle">新增 FAQ</div><div class="x" onclick="closeModal('faqMask')">×</div></div>
+        <div class="modal-body">
+            <div class="field"><label>标准问</label><input id="faqQuestion" placeholder="请输入标准问"></div>
+            <div class="field"><label>答案</label><textarea id="faqAnswer" placeholder="请输入答案" style="min-height:120px"></textarea></div>
+            <div class="field"><label>分类</label><input id="faqCategory" placeholder="如：采购 / 财务"></div>
+            <div class="field"><label>别名（逗号分隔）</label><input id="faqAliases" placeholder="如：改供应商, 更换供应商"></div>
+            <div class="field"><label>所属文件夹</label><select id="faqFolder"></select></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('faqMask')">取消</button>
+            <button class="btn" onclick="saveFaq()">保存</button>
+        </div>
+    </div>
+</div>
 
-        function authHeaders(extra) { return Object.assign({ Authorization: 'Bearer ' + token }, extra || {}); }
-        function escapeHtml(v) { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
-        function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 2500); }
-        function statusTag(s) { return '<span class="tag ' + escapeHtml(s) + '">' + escapeHtml(s === 'active' ? '启用' : '停用') + '</span>'; }
-        function indexTag(s) {
-            const map = { pending: '待索引', indexing: '索引中', indexed: '已索引', failed: '失败', stale: '待更新' };
-            return '<span class="tag ' + escapeHtml(s) + '">' + escapeHtml(map[s] || s) + '</span>';
-        }
+<!-- 新建/重命名文件夹弹窗 -->
+<div class="mask" id="folderMask">
+    <div class="modal" style="width:420px">
+        <div class="modal-head"><div class="t" id="folderMaskTitle">新建文件夹</div><div class="x" onclick="closeModal('folderMask')">×</div></div>
+        <div class="modal-body">
+            <div class="field"><label>文件夹名称</label><input id="folderName" placeholder="请输入文件夹名称"></div>
+            <div class="field" id="folderParentField"><label>上级文件夹</label><select id="folderParent"></select></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('folderMask')">取消</button>
+            <button class="btn" onclick="saveFolder()">保存</button>
+        </div>
+    </div>
+</div>
 
-        async function api(path, options) {
-            const res = await fetch(API + path, options ? Object.assign({}, options, { headers: authHeaders(options.headers) }) : { headers: authHeaders() });
-            const data = await res.json().catch(() => ({}));
-            if (res.status === 401) { localStorage.removeItem('agent_zs_token'); window.location.href = '/login'; throw new Error('登录已过期，请重新登录'); }
-            if (res.status === 403) { alert('无知识库管理权限'); throw new Error('forbidden'); }
-            if (!res.ok) {
-                const msg = (data.detail && typeof data.detail === 'object') ? (data.detail.message || JSON.stringify(data.detail)) : (data.message || data.detail);
-                throw new Error(msg || ('请求失败 ' + res.status));
-            }
-            return data;
-        }
+<!-- 上传图片弹窗 -->
+<div class="mask" id="imgUploadMask">
+    <div class="modal">
+        <div class="modal-head"><div class="t">上传图片</div><div class="x" onclick="closeModal('imgUploadMask')">×</div></div>
+        <div class="modal-body">
+            <div class="dropzone" onclick="document.getElementById('imgFileInput').click()"><div class="big">🖼</div><div class="tip">点击选择图片</div><div class="sub">支持 jpg / png / webp / gif</div></div>
+            <input type="file" id="imgFileInput" accept="image/jpeg,image/png,image/webp,image/gif" style="display:none">
+            <div class="field" style="margin-top:16px"><label>图片描述（检索锚点）</label><input id="imgCaption" placeholder="如：采购订单审批流程截图"></div>
+            <div class="field"><label>所属文件夹</label><select id="imgFolder"></select></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('imgUploadMask')">取消</button>
+            <button class="btn" onclick="uploadImage()">上传</button>
+        </div>
+    </div>
+</div>
 
-        function openModal(html) {
-            document.getElementById('modalBody').innerHTML = html;
-            document.getElementById('modal').classList.add('show');
-        }
-        function closeModal() { document.getElementById('modal').classList.remove('show'); }
-        document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+<!-- 图片预览弹窗 -->
+<div class="mask" id="previewMask">
+    <div class="modal lg">
+        <div class="modal-head"><div class="t">图片预览</div><div class="x" onclick="closeModal('previewMask')">×</div></div>
+        <div class="modal-body">
+            <div class="preview-body">
+                <div style="font-size:64px">🖼</div>
+                <img id="previewImg" alt="" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:96%;max-height:96%;object-fit:contain" onerror="this.style.display='none'">
+            </div>
+            <div class="preview-meta">
+                <span>描述：<b id="previewCap"></b></span>
+                <span>所属：<b id="previewFolder"></b></span>
+                <span>上传时间：<b id="previewTime"></b></span>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('previewMask')">关闭</button>
+        </div>
+    </div>
+</div>
 
-        async function loadBases() {
-            const data = await api('/bases');
-            bases = data.bases || [];
-            const sel = document.getElementById('kbSelect');
-            if (!bases.length) { sel.innerHTML = '<option value="">暂无知识库，请新建</option>'; kbId = null; return; }
-            sel.innerHTML = bases.map(b => '<option value="' + b.id + '">' + escapeHtml(b.name) + ' (' + b.doc_count + ' 文档 / ' + b.faq_count + ' FAQ)</option>').join('');
-            if (!kbId) kbId = bases[0].id;
-            sel.value = kbId;
-        }
-        document.getElementById('kbSelect').addEventListener('change', e => { kbId = Number(e.target.value) || null; refresh(); });
+<!-- 文档原文预览弹窗 -->
+<div class="mask" id="docPreviewMask">
+    <div class="modal lg">
+        <div class="modal-head"><div class="t" id="docPreviewTitle">文档预览</div><div class="x" onclick="closeModal('docPreviewMask')">×</div></div>
+        <div class="modal-body">
+            <div class="field"><label>正文</label><pre id="docPreviewContent" style="white-space:pre-wrap;background:#fafafa;border:1px solid var(--border);border-radius:8px;padding:12px;max-height:60vh;overflow:auto;font-size:13px"></pre></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" onclick="closeModal('docPreviewMask')">关闭</button>
+        </div>
+    </div>
+</div>
 
-        function switchTab(tab) {
-            currentTab = tab;
-            document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
-            document.getElementById('tabDocs').style.display = tab === 'docs' ? '' : 'none';
-            document.getElementById('tabFaqs').style.display = tab === 'faqs' ? '' : 'none';
-            document.getElementById('tabSettings').style.display = tab === 'settings' ? '' : 'none';
-            refresh();
-        }
+<div class="toast" id="toast"></div>
 
-        function refresh() { if (!kbId) return; currentTab === 'docs' ? loadDocs() : currentTab === 'faqs' ? loadFaqs() : loadSettings(); }
+<script>
+    const token = localStorage.getItem('agent_zs_token');
+    if (!token) window.location.href = '/login';
+    const API = '/api/v1/knowledge';
 
-        // ── 文档 ──
-        async function loadDocs() {
-            const data = await api('/bases/' + kbId + '/docs?page_size=100');
-            const items = data.items || [];
-            const panel = document.getElementById('docsPanel');
-            if (!items.length) { panel.innerHTML = '<div class="empty">暂无文档</div>'; return; }
-            let rows = items.map(d => '<tr><td>' + escapeHtml(d.title) + '</td><td>' + escapeHtml(d.category || '-') + '</td><td>' + escapeHtml(d.source_type === 'upload' ? '上传' : '文本') + '</td><td>' + statusTag(d.status) + '</td><td>' + indexTag(d.index_status) + '</td><td>' + escapeHtml((d.updated_at || '').slice(0, 16)) + '</td><td><div class="actions">' +
-                '<button class="btn ghost sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
-                '<button class="btn ghost sm" onclick="toggleDoc(' + d.id + ',\'' + d.status + '\')">' + (d.status === 'active' ? '停用' : '启用') + '</button>' +
-                '<button class="btn ghost sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
-                '<button class="btn danger sm" onclick="deleteDoc(' + d.id + ')">删除</button>' +
-                '</div></td></tr>').join('');
-            panel.innerHTML = '<div style="padding:14px 16px;display:flex;justify-content:space-between"><strong>文档列表（' + items.length + '）</strong><button class="btn sm" onclick="openDocModal()">新增文档</button> <button class="btn sm ghost" onclick="openUploadModal()">上传文件</button></div><table><thead><tr><th>标题</th><th>分类</th><th>来源</th><th>状态</th><th>索引</th><th>更新时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
-        }
+    let currentTab = 'docs';
+    let kbId = null;
+    let bases = [];
+    let folders = [];
+    let currentFolderId = 0;
+    let collapsedSet = new Set();
+    let docsCache = null, faqsCache = null, imagesCache = null;
+    let batchFiles = [];
+    let editingDocId = 0, editingFaqId = 0, editingFolderId = 0;
 
-        async function openDocModal(id) {
-            let doc = null;
-            if (id) { const data = await api('/bases/' + kbId + '/docs/' + id); doc = data.doc; }
-            openModal(
-                '<h3>' + (id ? '编辑文档' : '新增文档') + '</h3>' +
-                '<div class="field"><label>标题</label><input id="fTitle" value="' + escapeHtml(doc ? doc.title : '') + '"></div>' +
-                '<div class="field"><label>分类</label><input id="fCategory" value="' + escapeHtml(doc ? (doc.category || '') : '') + '"></div>' +
-                '<div class="field"><label>标签（逗号分隔）</label><input id="fTags" value="' + escapeHtml(doc ? (doc.tags || '') : '') + '"></div>' +
-                '<div class="field"><label>正文</label><textarea id="fContent" style="min-height:180px">' + escapeHtml(doc ? (doc.content || '') : '') + '</textarea></div>' +
-                '<div class="modal-footer"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="saveDoc(' + (id || 0) + ')">保存</button></div>'
-            );
+    const METHOD_LABELS = { paragraph: '按段落', fixed: '固定长度', markdown: 'Markdown 标题', parent_child: '父子分块' };
+    const FILETYPE_LABELS = { md: 'Markdown', markdown: 'Markdown', txt: '文本', pdf: 'PDF', docx: 'Word', doc: 'Word', html: 'HTML' };
+    const INDEX_LABELS = { indexed: '已索引', pending: '待索引', indexing: '索引中', failed: '失败', stale: '待更新' };
+
+    function authHeaders(extra) { return Object.assign({ Authorization: 'Bearer ' + token }, extra || {}); }
+    function escapeHtml(v) { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
+    function esc(v) { return escapeHtml(v); }
+    function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2500); }
+    function statusTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
+    function indexTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
+
+    async function api(path, options) {
+        const res = await fetch(API + path, options ? Object.assign({}, options, { headers: authHeaders(options.headers) }) : { headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) { localStorage.removeItem('agent_zs_token'); window.location.href = '/login'; throw new Error('登录已过期，请重新登录'); }
+        if (res.status === 403) { alert('无知识库管理权限'); throw new Error('forbidden'); }
+        if (!res.ok) {
+            const msg = (data.detail && typeof data.detail === 'object') ? (data.detail.message || JSON.stringify(data.detail)) : (data.message || data.detail);
+            throw new Error(msg || ('请求失败 ' + res.status));
         }
-        async function saveDoc(id) {
-            const body = { title: document.getElementById('fTitle').value, category: document.getElementById('fCategory').value, tags: document.getElementById('fTags').value, content: document.getElementById('fContent').value };
-            if (id) await api('/bases/' + kbId + '/docs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            else await api('/bases/' + kbId + '/docs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            closeModal(); toast('文档已保存'); loadDocs();
+        return data;
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('show'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+    document.querySelectorAll('.mask').forEach(m => m.addEventListener('click', e => { if (e.target === m) m.classList.remove('show'); }));
+
+    function fmtTime(s) { return s ? String(s).slice(0, 16).replace('T', ' ') : '-'; }
+    function fmtSize(b) { if (b == null) return ''; if (b < 1024) return b + ' B'; if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB'; return (b / 1024 / 1024).toFixed(1) + ' MB'; }
+    function methodLabel(m) { return METHOD_LABELS[m] || esc(m || '-'); }
+    function fileTypeLabel(t) { return FILETYPE_LABELS[(t || '').toLowerCase()] || (t ? esc(t) : '-'); }
+    function folderName(id) { const f = folders.find(x => Number(x.id) === Number(id)); return f ? f.name : '-'; }
+    function folderPath(id) {
+        if (!id) return '';
+        const parts = []; let fid = Number(id); const seen = new Set();
+        while (fid && !seen.has(fid)) { seen.add(fid); const f = folders.find(x => Number(x.id) === fid); if (!f) break; parts.unshift(f.name); fid = Number(f.parent_id) || 0; }
+        return parts.join(' / ');
+    }
+    function chunkMethodOptions(sel) {
+        return [['paragraph', '按段落'], ['fixed', '固定长度'], ['markdown', 'Markdown 标题'], ['parent_child', '父子分块']]
+            .map(o => '<option value="' + o[0] + '"' + (sel === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+    }
+    function folderOptions(sel) {
+        const byParent = {};
+        folders.forEach(f => { const p = Number(f.parent_id) || 0; (byParent[p] = byParent[p] || []).push(f); });
+        let opts = '<option value="0"' + (Number(sel) === 0 || sel == null ? ' selected' : '') + '>全部文件</option>';
+        function walk(pid, depth) {
+            (byParent[pid] || []).forEach(f => {
+                opts += '<option value="' + f.id + '"' + (Number(sel) === Number(f.id) ? ' selected' : '') + '>' + '　'.repeat(depth) + esc(f.name) + '</option>';
+                walk(Number(f.id), depth + 1);
+            });
         }
-        function openUploadModal() {
-            openModal(
-                '<h3>上传文档（.txt / .md）</h3>' +
-                '<div class="field"><label>文件</label><input id="fFile" type="file" accept=".txt,.md"></div>' +
-                '<div class="field"><label>分类</label><input id="fCategory" value=""></div>' +
-                '<div class="modal-footer"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="uploadDoc()">上传</button></div>'
-            );
+        walk(0, 0);
+        return opts;
+    }
+
+    // ── 知识库切换 ──
+    async function loadBases() {
+        const data = await api('/bases');
+        bases = data.bases || [];
+        const sel = document.getElementById('kbSelect');
+        if (!bases.length) { sel.innerHTML = '<option value="">暂无知识库，请新建</option>'; kbId = null; return; }
+        sel.innerHTML = bases.map(b => '<option value="' + b.id + '">' + esc(b.name) + '（文档 ' + (b.doc_count || 0) + ' · 分块 ' + (b.chunk_count || 0) + ' · FAQ ' + (b.faq_count || 0) + '）</option>').join('');
+        if (!kbId || !bases.find(b => Number(b.id) === Number(kbId))) kbId = bases[0].id;
+        sel.value = kbId;
+    }
+    document.getElementById('kbSelect').addEventListener('change', async e => {
+        kbId = Number(e.target.value) || null;
+        currentFolderId = 0; docsCache = faqsCache = imagesCache = null;
+        if (!kbId) return;
+        try { await loadFolders(); } catch (err) { toast('加载文件夹失败：' + err.message); }
+        refresh();
+    });
+
+    // ── Tab ──
+    function switchTab(tab) {
+        currentTab = tab;
+        document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+        ['docs', 'faqs', 'images', 'settings'].forEach(k => {
+            document.getElementById('tab-' + k).style.display = k === tab ? '' : 'none';
+        });
+        refresh();
+    }
+
+    function refresh() {
+        if (!kbId) return;
+        if (currentTab === 'docs') loadDocs();
+        else if (currentTab === 'faqs') loadFaqs();
+        else if (currentTab === 'images') loadImages();
+        else loadSettings();
+    }
+
+    // ── 文件夹树 ──
+    async function loadFolders() {
+        const data = await api('/bases/' + kbId + '/folders');
+        folders = data.folders || [];
+        renderFolderTree();
+        updateFolderLabel();
+    }
+    function renderFolderTree() {
+        const byParent = {};
+        folders.forEach(f => { const p = Number(f.parent_id) || 0; (byParent[p] = byParent[p] || []).push(f); });
+        function liHtml(f) {
+            const hasChild = !!(byParent[Number(f.id)] && byParent[Number(f.id)].length);
+            const open = hasChild && !collapsedSet.has(Number(f.id));
+            return '<li>' +
+                '<div class="tree-item ' + (open ? 'open' : '') + ' ' + (Number(currentFolderId) === Number(f.id) ? 'active' : '') + '" data-fid="' + f.id + '" onclick="pickFolder(this,' + f.id + ')">' +
+                (hasChild ? '<span class="arrow" onclick="event.stopPropagation();toggleFolder(this)">▶</span>' : '<span class="arrow" style="opacity:0">▶</span>') +
+                '<span class="ico">' + (hasChild ? '📁' : '📄') + '</span>' +
+                '<span class="name">' + esc(f.name) + '</span>' +
+                '<span class="fa" title="重命名" onclick="event.stopPropagation();openFolderModal(' + f.id + ')">✎</span>' +
+                '<span class="fa" title="删除" onclick="event.stopPropagation();deleteFolder(' + f.id + ')">🗑</span>' +
+                '</div>' +
+                (hasChild ? '<ul class="tree-children ' + (open ? 'show' : '') + '">' + (byParent[Number(f.id)] || []).map(liHtml).join('') + '</ul>' : '') +
+                '</li>';
         }
-        async function uploadDoc() {
-            const file = document.getElementById('fFile').files[0];
-            if (!file) return alert('请选择文件');
-            const fd = new FormData();
-            fd.append('file', file);
-            fd.append('category', document.getElementById('fCategory').value);
-            const res = await fetch(API + '/bases/' + kbId + '/docs/upload', { method: 'POST', headers: authHeaders(), body: fd });
+        document.getElementById('folderTree').innerHTML =
+            '<li><div class="tree-item root ' + (Number(currentFolderId) === 0 ? 'active' : '') + '" data-fid="0" onclick="pickFolder(this,0)"><span class="ico">📁</span><span class="name">全部文件</span></div></li>' +
+            (byParent[0] || []).map(liHtml).join('');
+    }
+    function toggleFolder(el) {
+        const fid = Number(el.parentElement.dataset.fid);
+        if (collapsedSet.has(fid)) collapsedSet.delete(fid); else collapsedSet.add(fid);
+        el.parentElement.classList.toggle('open');
+        const ul = el.parentElement.nextElementSibling;
+        if (ul) ul.classList.toggle('show');
+    }
+    function pickFolder(el, id) {
+        currentFolderId = Number(id);
+        document.querySelectorAll('#folderTree .tree-item').forEach(t => t.classList.toggle('active', Number(t.dataset.fid) === currentFolderId));
+        updateFolderLabel();
+        applyFolderFilter();
+    }
+    function updateFolderLabel() {
+        const name = currentFolderId ? (folderName(currentFolderId) || '全部文件') : '全部文件';
+        const d = document.getElementById('docFolderLabel'); if (d) d.textContent = '当前文件夹：' + name;
+        const f = document.getElementById('faqFolderLabel'); if (f) f.textContent = '当前文件夹：' + name;
+    }
+    function applyFolderFilter() {
+        if (currentTab === 'docs') { docsCache ? renderDocs() : loadDocs(); }
+        else if (currentTab === 'faqs') { faqsCache ? renderFaqs() : loadFaqs(); }
+        else if (currentTab === 'images') { imagesCache ? renderImages() : loadImages(); }
+        else refresh();
+    }
+
+    // ── 文档 ──
+    async function loadDocs() {
+        const data = await api('/bases/' + kbId + '/docs?page_size=1000');
+        docsCache = data.items || [];
+        renderDocs();
+    }
+    function renderDocs() {
+        const panel = document.getElementById('docsPanel');
+        let items = docsCache || [];
+        if (currentFolderId) items = items.filter(d => Number(d.folder_id) === currentFolderId);
+        const kw = (document.getElementById('docSearch').value || '').trim().toLowerCase();
+        if (kw) items = items.filter(d => (d.title || '').toLowerCase().includes(kw) || (d.file_name || '').toLowerCase().includes(kw));
+        if (!items.length) { panel.innerHTML = '<div class="empty">暂无文档</div>'; return; }
+        const rows = items.map(d => '<tr>' +
+            '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + '</div></td>' +
+            '<td>' + esc(folderName(d.folder_id)) + '</td>' +
+            '<td>' + fileTypeLabel(d.file_type) + '</td>' +
+            '<td><span class="method-badge">' + methodLabel(d.chunk_method) + '</span></td>' +
+            '<td>' + (d.chunk_count || 0) + '</td>' +
+            '<td>' + esc(d.updated_by_name || '-') + '</td>' +
+            '<td>' + fmtTime(d.updated_at) + '</td>' +
+            '<td>' + indexTag(d.index_status) + '</td>' +
+            '<td><div class="row-actions">' +
+            '<button class="btn text sm" onclick="previewDoc(' + d.id + ')">预览</button>' +
+            '<button class="btn text sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
+            '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
+            '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
+            '</div></td></tr>').join('');
+        panel.innerHTML = '<table><thead><tr><th>标题</th><th>文件夹</th><th>类型</th><th>分块方式</th><th>分块数</th><th>更新人</th><th>更新时间</th><th>索引状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+    async function previewDoc(id) {
+        const data = await api('/bases/' + kbId + '/docs/' + id);
+        const d = data.doc || {};
+        document.getElementById('docPreviewTitle').textContent = '预览：' + (d.title || '未命名');
+        document.getElementById('docPreviewContent').textContent = d.content || '';
+        openModal('docPreviewMask');
+    }
+    async function openDocModal(id) {
+        let d = null;
+        if (id) { const data = await api('/bases/' + kbId + '/docs/' + id); d = data.doc || {}; }
+        editingDocId = id || 0;
+        document.getElementById('docMaskTitle').textContent = id ? '编辑文档' : '新增文档';
+        document.getElementById('docTitle').value = d ? (d.title || '') : '';
+        document.getElementById('docCategory').value = d ? (d.category || '') : '';
+        document.getElementById('docTags').value = d ? (d.tags || '') : '';
+        document.getElementById('docChunkMethod').innerHTML = chunkMethodOptions(d ? (d.chunk_method || 'paragraph') : 'paragraph');
+        document.getElementById('docFolder').innerHTML = folderOptions(d ? d.folder_id : 0);
+        document.getElementById('docContent').value = d ? (d.content || '') : '';
+        openModal('docMask');
+    }
+    async function saveDoc() {
+        const title = document.getElementById('docTitle').value.trim();
+        const content = document.getElementById('docContent').value;
+        if (!title || !content) return toast('标题与正文不能为空');
+        const body = {
+            title: title, content: content,
+            category: document.getElementById('docCategory').value,
+            tags: document.getElementById('docTags').value,
+            folder_id: Number(document.getElementById('docFolder').value) || 0
+        };
+        if (editingDocId) {
+            await api('/bases/' + kbId + '/docs/' + editingDocId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        } else {
+            body.chunk_method = document.getElementById('docChunkMethod').value;
+            await api('/bases/' + kbId + '/docs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        }
+        closeModal('docMask'); toast('文档已保存'); docsCache = null; loadDocs();
+    }
+    async function reindexDoc(id) { await api('/bases/' + kbId + '/docs/' + id + '/reindex', { method: 'POST' }); toast('已重新索引'); docsCache = null; loadDocs(); }
+    async function deleteDoc(id) { if (!confirm('确定删除该文档？')) return; await api('/bases/' + kbId + '/docs/' + id, { method: 'DELETE' }); toast('文档已删除'); docsCache = null; loadDocs(); }
+
+    // ── FAQ ──
+    async function loadFaqs() {
+        const data = await api('/bases/' + kbId + '/faqs?page_size=1000');
+        faqsCache = data.items || [];
+        renderFaqs();
+    }
+    function renderFaqs() {
+        const panel = document.getElementById('faqsPanel');
+        let items = faqsCache || [];
+        if (currentFolderId) items = items.filter(f => Number(f.folder_id) === currentFolderId);
+        const kw = (document.getElementById('faqSearch').value || '').trim().toLowerCase();
+        if (kw) items = items.filter(f => (f.question || '').toLowerCase().includes(kw) || (f.answer || '').toLowerCase().includes(kw));
+        if (!items.length) { panel.innerHTML = '<div class="empty">暂无 FAQ</div>'; return; }
+        const rows = items.map(f => '<tr>' +
+            '<td><div class="cell-title">' + esc(f.question) + '</div></td>' +
+            '<td>' + esc((f.answer || '').slice(0, 40) + ((f.answer || '').length > 40 ? '…' : '')) + '</td>' +
+            '<td>' + esc(folderName(f.folder_id)) + '</td>' +
+            '<td>' + esc(f.category || '-') + '</td>' +
+            '<td>' + (f.hit_count || 0) + '</td>' +
+            '<td>' + esc(f.updated_by_name || '-') + '</td>' +
+            '<td>' + statusTag(f.status) + '</td>' +
+            '<td><div class="row-actions">' +
+            '<button class="btn text sm" onclick="openFaqModal(' + f.id + ')">编辑</button>' +
+            '<button class="btn text sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
+            '<button class="btn text sm" style="color:var(--danger)" onclick="deleteFaq(' + f.id + ')">删除</button>' +
+            '</div></td></tr>').join('');
+        panel.innerHTML = '<table><thead><tr><th>标准问</th><th>答案</th><th>文件夹</th><th>分类</th><th>命中</th><th>更新人</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+    async function openFaqModal(id) {
+        let f = null;
+        if (id) { const data = await api('/bases/' + kbId + '/faqs/' + id); f = data.faq || {}; }
+        editingFaqId = id || 0;
+        document.getElementById('faqMaskTitle').textContent = id ? '编辑 FAQ' : '新增 FAQ';
+        document.getElementById('faqQuestion').value = f ? (f.question || '') : '';
+        document.getElementById('faqAnswer').value = f ? (f.answer || '') : '';
+        document.getElementById('faqCategory').value = f ? (f.category || '') : '';
+        document.getElementById('faqAliases').value = f ? ((f.aliases || []).join(',')) : '';
+        document.getElementById('faqFolder').innerHTML = folderOptions(f ? f.folder_id : 0);
+        openModal('faqMask');
+    }
+    async function saveFaq() {
+        const question = document.getElementById('faqQuestion').value.trim();
+        const answer = document.getElementById('faqAnswer').value.trim();
+        if (!question || !answer) return toast('标准问与答案不能为空');
+        const aliases = document.getElementById('faqAliases').value.split(',').map(s => s.trim()).filter(Boolean);
+        const body = { question: question, answer: answer, category: document.getElementById('faqCategory').value, aliases: aliases, folder_id: Number(document.getElementById('faqFolder').value) || 0 };
+        if (editingFaqId) await api('/bases/' + kbId + '/faqs/' + editingFaqId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        else await api('/bases/' + kbId + '/faqs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        closeModal('faqMask'); toast('FAQ 已保存'); faqsCache = null; loadFaqs();
+    }
+    async function toggleFaq(id, cur) { await api('/bases/' + kbId + '/faqs/' + id + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: cur === 'active' ? 'disabled' : 'active' }) }); toast('状态已更新'); faqsCache = null; loadFaqs(); }
+    async function deleteFaq(id) { if (!confirm('确定删除该 FAQ？')) return; await api('/bases/' + kbId + '/faqs/' + id, { method: 'DELETE' }); toast('FAQ 已删除'); faqsCache = null; loadFaqs(); }
+
+    // ── 图片 ──
+    async function loadImages() {
+        const data = await api('/bases/' + kbId + '/images?page_size=500');
+        imagesCache = data.items || [];
+        renderImages();
+    }
+    function renderImages() {
+        const grid = document.getElementById('imgGrid');
+        let items = imagesCache || [];
+        if (currentFolderId) items = items.filter(i => Number(i.folder_id) === currentFolderId);
+        const kw = (document.getElementById('imgSearch').value || '').trim().toLowerCase();
+        if (kw) items = items.filter(i => (i.caption || '').toLowerCase().includes(kw));
+        if (!items.length) { grid.innerHTML = '<div class="empty">暂无图片</div>'; return; }
+        grid.innerHTML = items.map(i => {
+            const src = i.file_path ? ('/uploads/' + i.file_path) : '';
+            const phClass = 'ph ph-' + ((Number(i.id) % 6) + 1);
+            return '<div class="img-card">' +
+                '<div class="img-thumb">' +
+                '<div class="ph ' + phClass + '">🖼</div>' +
+                (src ? '<img src="' + esc(src) + '" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">' : '') +
+                '<span class="badge tag ' + esc(i.index_status) + '"><span class="dot"></span>' + esc(INDEX_LABELS[i.index_status] || i.index_status) + '</span>' +
+                '</div>' +
+                '<div class="img-meta">' +
+                '<div class="img-cap" title="' + esc(i.caption || '') + '">' + esc(i.caption || '未命名') + '</div>' +
+                '<div class="img-foot">' +
+                '<span class="cell-sub">' + esc(folderName(i.folder_id)) + ' · ' + fmtTime(i.created_at).slice(0, 10) + '</span>' +
+                '<div class="row-actions">' +
+                '<button class="btn text sm" onclick="previewImage(' + i.id + ')">预览</button>' +
+                '<button class="btn text sm" style="color:var(--danger)" onclick="deleteImage(' + i.id + ')">删除</button>' +
+                '</div>' +
+                '</div>' +
+                '</div>' +
+                '</div>';
+        }).join('');
+    }
+    function previewImage(id) {
+        const i = (imagesCache || []).find(x => Number(x.id) === Number(id));
+        if (!i) return;
+        document.getElementById('previewImg').style.display = '';
+        document.getElementById('previewImg').src = i.file_path ? ('/uploads/' + i.file_path) : '';
+        document.getElementById('previewCap').textContent = i.caption || '未命名';
+        document.getElementById('previewFolder').textContent = folderPath(i.folder_id) || '全部文件';
+        document.getElementById('previewTime').textContent = fmtTime(i.created_at);
+        openModal('previewMask');
+    }
+    function openImageUpload() {
+        document.getElementById('imgFileInput').value = '';
+        document.getElementById('imgCaption').value = '';
+        document.getElementById('imgFolder').innerHTML = folderOptions(currentFolderId || 0);
+        openModal('imgUploadMask');
+    }
+    async function uploadImage() {
+        const file = document.getElementById('imgFileInput').files[0];
+        if (!file) return toast('请选择图片');
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('caption', document.getElementById('imgCaption').value);
+        fd.append('folder_id', String(document.getElementById('imgFolder').value || 0));
+        try {
+            const res = await fetch(API + '/bases/' + kbId + '/images', { method: 'POST', headers: authHeaders(), body: fd });
             const data = await res.json().catch(() => ({}));
             if (res.status === 401) { localStorage.removeItem('agent_zs_token'); window.location.href = '/login'; return; }
             if (!res.ok) {
                 const msg = (data.detail && typeof data.detail === 'object') ? (data.detail.message || '上传失败') : (data.message || data.detail || '上传失败');
-                return alert(msg);
+                throw new Error(msg);
             }
-            closeModal(); toast('文档已上传'); loadDocs();
-        }
-        async function toggleDoc(id, cur) {
-            await api('/bases/' + kbId + '/docs/' + id + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: cur === 'active' ? 'disabled' : 'active' }) });
-            toast('状态已更新'); loadDocs();
-        }
-        async function reindexDoc(id) { await api('/bases/' + kbId + '/docs/' + id + '/reindex', { method: 'POST' }); toast('已重新索引'); loadDocs(); }
-        async function deleteDoc(id) { if (!confirm('确定删除该文档？')) return; await api('/bases/' + kbId + '/docs/' + id, { method: 'DELETE' }); toast('文档已删除'); loadDocs(); }
+            closeModal('imgUploadMask'); toast('图片上传成功'); imagesCache = null; loadImages();
+        } catch (e) { alert(e.message); }
+    }
+    async function deleteImage(id) { if (!confirm('确定删除该图片？')) return; await api('/bases/' + kbId + '/images/' + id, { method: 'DELETE' }); toast('图片已删除'); imagesCache = null; loadImages(); }
 
-        // ── FAQ ──
-        async function loadFaqs() {
-            const data = await api('/bases/' + kbId + '/faqs?page_size=100');
-            const items = data.items || [];
-            const panel = document.getElementById('faqsPanel');
-            if (!items.length) { panel.innerHTML = '<div class="empty">暂无 FAQ</div>'; return; }
-            let rows = items.map(f => '<tr><td>' + escapeHtml(f.question) + '</td><td>' + escapeHtml((f.answer || '').slice(0, 40)) + '</td><td>' + escapeHtml(f.category || '-') + '</td><td>' + (f.alias_count || 0) + '</td><td>' + (f.hit_count || 0) + '</td><td>' + statusTag(f.status) + '</td><td>' + indexTag(f.index_status) + '</td><td><div class="actions">' +
-                '<button class="btn ghost sm" onclick="openFaqModal(' + f.id + ')">编辑</button>' +
-                '<button class="btn ghost sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
-                '<button class="btn danger sm" onclick="deleteFaq(' + f.id + ')">删除</button>' +
-                '</div></td></tr>').join('');
-            panel.innerHTML = '<div style="padding:14px 16px;display:flex;justify-content:space-between"><strong>FAQ 列表（' + items.length + '）</strong><button class="btn sm" onclick="openFaqModal()">新增 FAQ</button></div><table><thead><tr><th>标准问</th><th>答案</th><th>分类</th><th>别名</th><th>命中</th><th>状态</th><th>索引</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    // ── 文件夹管理 ──
+    function openFolderModal(id) {
+        editingFolderId = id || 0;
+        document.getElementById('folderMaskTitle').textContent = id ? '重命名文件夹' : '新建文件夹';
+        document.getElementById('folderName').value = id ? (folderName(id) === '-' ? '' : folderName(id)) : '';
+        document.getElementById('folderParentField').style.display = id ? 'none' : '';
+        document.getElementById('folderParent').innerHTML = folderOptions(id ? 0 : (currentFolderId || 0));
+        openModal('folderMask');
+    }
+    async function saveFolder() {
+        const name = document.getElementById('folderName').value.trim();
+        if (!name) return toast('请输入文件夹名称');
+        if (editingFolderId) {
+            await api('/bases/' + kbId + '/folders/' + editingFolderId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name }) });
+        } else {
+            const parent_id = Number(document.getElementById('folderParent').value) || 0;
+            await api('/bases/' + kbId + '/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name, parent_id: parent_id }) });
         }
+        closeModal('folderMask'); toast(editingFolderId ? '文件夹已重命名' : '文件夹已创建'); loadFolders();
+    }
+    async function deleteFolder(id) {
+        if (!confirm('确定删除该文件夹？')) return;
+        try { await api('/bases/' + kbId + '/folders/' + id, { method: 'DELETE' }); toast('文件夹已删除'); loadFolders(); }
+        catch (e) { alert(e.message); }
+    }
 
-        async function openFaqModal(id) {
-            let faq = null;
-            if (id) { const data = await api('/bases/' + kbId + '/faqs/' + id); faq = data.faq; }
-            const aliases = faq ? (faq.aliases || []).join(',') : '';
-            openModal(
-                '<h3>' + (id ? '编辑 FAQ' : '新增 FAQ') + '</h3>' +
-                '<div class="field"><label>标准问</label><input id="fQuestion" value="' + escapeHtml(faq ? faq.question : '') + '"></div>' +
-                '<div class="field"><label>答案</label><textarea id="fAnswer" style="min-height:120px">' + escapeHtml(faq ? faq.answer : '') + '</textarea></div>' +
-                '<div class="field"><label>分类</label><input id="fCategory" value="' + escapeHtml(faq ? (faq.category || '') : '') + '"></div>' +
-                '<div class="field"><label>别名（逗号分隔）</label><input id="fAliases" value="' + escapeHtml(aliases) + '"></div>' +
-                '<div class="modal-footer"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="saveFaq(' + (id || 0) + ')">保存</button></div>'
-            );
+    // ── 批量上传 ──
+    function openBatchUpload() {
+        batchFiles = [];
+        document.getElementById('batchFileInput').value = '';
+        document.getElementById('batchFileList').innerHTML = '';
+        updateBatchConfirm();
+        openModal('batchMask');
+    }
+    function pickFiles() { document.getElementById('batchFileInput').click(); }
+    document.getElementById('batchFileInput').addEventListener('change', e => handleFiles(e.target.files));
+    (function () {
+        const dz = document.getElementById('dropzone');
+        dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+        dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
+    })();
+    function handleFiles(files) {
+        Array.from(files || []).forEach(file => {
+            const name = file.name || '';
+            const ext = (name.split('.').pop() || '').toLowerCase();
+            if (ext !== 'txt' && ext !== 'md') { toast('已跳过不支持的文件：' + name); return; }
+            readFileText(file).then(content => addBatchFile(name, content, file.size)).catch(() => toast('读取文件失败：' + name));
+        });
+    }
+    function readFileText(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsText(file);
+        });
+    }
+    function addBatchFile(name, content, size) {
+        const idx = batchFiles.length;
+        batchFiles.push({ file_name: name, content: content, size: size, status: 'analyzing', method: 'paragraph', reason: '', chunk_size: 500, folder_id: currentFolderId || 0 });
+        renderBatchFiles();
+        analyzeFile(idx);
+    }
+    async function analyzeFile(idx) {
+        const f = batchFiles[idx];
+        if (!f) return;
+        try {
+            const r = await api('/bases/' + kbId + '/docs/chunk-recommend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: f.content }) });
+            f.method = r.method || 'paragraph';
+            f.reason = r.reason || '';
+            f.chunk_size = r.chunk_size || 500;
+            f.status = 'done';
+        } catch (e) {
+            f.method = 'paragraph'; f.reason = '推荐失败，已回退默认段落分块'; f.chunk_size = 500; f.status = 'done';
         }
-        async function saveFaq(id) {
-            const aliases = document.getElementById('fAliases').value.split(',').map(s => s.trim()).filter(Boolean);
-            const body = { question: document.getElementById('fQuestion').value, answer: document.getElementById('fAnswer').value, category: document.getElementById('fCategory').value, aliases: aliases };
-            if (id) await api('/bases/' + kbId + '/faqs/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            else await api('/bases/' + kbId + '/faqs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            closeModal(); toast('FAQ 已保存'); loadFaqs();
-        }
-        async function toggleFaq(id, cur) {
-            await api('/bases/' + kbId + '/faqs/' + id + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: cur === 'active' ? 'disabled' : 'active' }) });
-            toast('状态已更新'); loadFaqs();
-        }
-        async function deleteFaq(id) { if (!confirm('确定删除该 FAQ？')) return; await api('/bases/' + kbId + '/faqs/' + id, { method: 'DELETE' }); toast('FAQ 已删除'); loadFaqs(); }
+        renderBatchFiles();
+    }
+    function renderBatchFiles() {
+        const wrap = document.getElementById('batchFileList');
+        if (!batchFiles.length) { wrap.innerHTML = '<div class="empty" style="padding:20px">尚未选择文件</div>'; updateBatchConfirm(); return; }
+        wrap.innerHTML = batchFiles.map((f, i) => {
+            const ext = (f.file_name.split('.').pop() || '').toLowerCase();
+            const meta = (ext === 'md' ? 'Markdown' : '纯文本') + ' · ' + fmtSize(f.size);
+            let reco = '';
+            if (f.status === 'done') {
+                reco = '<div class="reco">' +
+                    '<div class="grp"><label>分块方式</label><select id="bm_' + i + '" onchange="batchFiles[' + i + '].method=this.value">' + chunkMethodOptions(f.method) + '</select></div>' +
+                    '<div class="grp"><label>目标大小（字）</label><input id="bs_' + i + '" type="number" value="' + f.chunk_size + '" onchange="batchFiles[' + i + '].chunk_size=Number(this.value)||0"></div>' +
+                    '<div class="grp"><label>所属文件夹</label><select id="bf_' + i + '" onchange="batchFiles[' + i + '].folder_id=Number(this.value)||0">' + folderOptions(f.folder_id) + '</select></div>' +
+                    '<div class="reason">🤖 <b>推荐理由：</b>' + esc(f.reason || '（无）') + '</div>' +
+                    '</div>';
+            }
+            return '<div class="file-item">' +
+                '<div class="row">' +
+                '<div class="fico">📄</div>' +
+                '<div class="finfo"><div class="fname">' + esc(f.file_name) + '</div><div class="fmeta">' + meta + '</div></div>' +
+                '<div class="fstatus ' + (f.status === 'analyzing' ? 'analyzing' : 'done') + '">' + (f.status === 'analyzing' ? '⏳ 分析中…' : '✓ 已分析') + '</div>' +
+                '</div>' + reco +
+                '</div>';
+        }).join('');
+        updateBatchConfirm();
+    }
+    function updateBatchConfirm() {
+        const ready = batchFiles.filter(f => f.status === 'done').length;
+        const btn = document.getElementById('batchConfirmBtn');
+        btn.disabled = !ready;
+        btn.textContent = ready ? ('确认入库（' + ready + ' 个文件）') : '确认入库';
+    }
+    async function confirmBatch() {
+        const ready = batchFiles.filter(f => f.status === 'done');
+        if (!ready.length) return toast('暂无可入库文件');
+        const files = ready.map(f => ({ file_name: f.file_name, content: f.content, category: '', folder_id: f.folder_id, chunk_method: f.method, chunk_size: f.chunk_size }));
+        const btn = document.getElementById('batchConfirmBtn');
+        btn.disabled = true; btn.textContent = '入库中…';
+        try {
+            const r = await api('/bases/' + kbId + '/docs/upload-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: files }) });
+            const results = r.results || [];
+            const ok = results.filter(x => x.ok).length;
+            const fail = results.length - ok;
+            let msg = '已入库 ' + ok + ' 个文档';
+            if (fail) msg += '，失败 ' + fail + ' 个';
+            toast(msg);
+            if (fail) {
+                const errs = results.filter(x => !x.ok).map(x => x.file_name + '：' + x.error).join('；');
+                if (errs) alert(errs);
+            }
+        } catch (e) { alert(e.message); }
+        closeModal('batchMask');
+        docsCache = null;
+        loadDocs();
+    }
 
-        // ── 设置 ──
-        async function loadSettings() {
-            const data = await api('/bases/' + kbId);
-            const b = data.base;
-            const panel = document.getElementById('settingsPanel');
-            panel.innerHTML = '<div style="padding:22px"><h3>' + escapeHtml(b.name) + '</h3>' +
-                '<p style="color:var(--muted);margin:10px 0 20px">' + escapeHtml(b.description || '暂无描述') + '</p>' +
-                '<p style="margin-bottom:6px">状态：' + statusTag(b.status) + '</p>' +
-                '<p style="margin-bottom:20px">向量模型：' + escapeHtml(b.embedding_model) + '</p>' +
-                '<div class="actions">' +
-                '<button class="btn" onclick="openBaseEditModal()">编辑</button>' +
-                '<button class="btn ghost" onclick="toggleBase(\'' + b.status + '\')">' + (b.status === 'active' ? '停用' : '启用') + '</button>' +
-                '<button class="btn danger" onclick="deleteBase()">删除知识库</button>' +
-                '</div></div>';
-        }
-        function openBaseModal() {
-            document.getElementById('modalBody').innerHTML =
-                '<h3>新建知识库</h3>' +
-                '<div class="field"><label>名称</label><input id="fName"></div>' +
-                '<div class="field"><label>描述</label><input id="fDesc"></div>' +
-                '<div class="modal-footer"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="createBase()">创建</button></div>';
-            openModal(document.getElementById('modalBody').innerHTML);
-        }
-        function openBaseEditModal() {
-            const b = bases.find(x => x.id === kbId);
-            document.getElementById('modalBody').innerHTML =
-                '<h3>编辑知识库</h3>' +
-                '<div class="field"><label>名称</label><input id="fName" value="' + escapeHtml(b.name) + '"></div>' +
-                '<div class="field"><label>描述</label><input id="fDesc" value="' + escapeHtml(b.description || '') + '"></div>' +
-                '<div class="modal-footer"><button class="btn ghost" onclick="closeModal()">取消</button><button class="btn" onclick="saveBase()">保存</button></div>';
-            openModal(document.getElementById('modalBody').innerHTML);
-        }
-        async function createBase() {
-            await api('/bases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: document.getElementById('fName').value, description: document.getElementById('fDesc').value }) });
-            closeModal(); toast('知识库已创建'); await loadBases(); refresh();
-        }
-        async function saveBase() {
-            await api('/bases/' + kbId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: document.getElementById('fName').value, description: document.getElementById('fDesc').value }) });
-            closeModal(); toast('已保存'); await loadBases(); loadSettings();
-        }
-        async function toggleBase(cur) {
-            await api('/bases/' + kbId + '/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: cur === 'active' ? 'disabled' : 'active' }) });
-            toast('状态已更新'); loadSettings();
-        }
-        async function deleteBase() {
-            if (!confirm('确定删除该知识库及其全部文档/FAQ？此操作不可恢复。')) return;
-            await api('/bases/' + kbId, { method: 'DELETE' });
-            toast('知识库已删除'); kbId = null; await loadBases(); switchTab('docs');
-        }
+    // ── 设置 ──
+    async function loadSettings() {
+        await loadBases();
+        const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
+        let imgTotal = 0;
+        try { const img = await api('/bases/' + kbId + '/images?page_size=1'); imgTotal = img.total || 0; } catch (e) {}
+        document.getElementById('statDocs').textContent = b.doc_count || 0;
+        document.getElementById('statChunks').textContent = b.chunk_count || 0;
+        document.getElementById('statFaqs').textContent = b.faq_count || 0;
+        document.getElementById('statImages').textContent = imgTotal;
+        document.getElementById('baseName').textContent = b.name || '-';
+        document.getElementById('baseDesc').textContent = b.description || '暂无描述';
+        document.getElementById('baseModel').textContent = b.embedding_model || '-';
+        document.getElementById('baseCreator').textContent = b.created_by_name || '-';
+        document.getElementById('baseUpdater').textContent = b.updated_by_name || '-';
+        document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
+        document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
+        document.getElementById('baseStatus').innerHTML = statusTag(b.status);
+    }
 
-        (async function init() {
-            try { await loadBases(); } catch (e) { document.getElementById('kbSelect').innerHTML = '<option value="">加载失败：' + escapeHtml(e.message) + '</option>'; }
+    (async function init() {
+        try { await loadBases(); } catch (e) { toast('加载知识库失败：' + e.message); }
+        if (kbId) {
+            try { await loadFolders(); } catch (e) { toast('加载文件夹失败：' + e.message); }
             refresh();
-        })();
-    </script>
+        }
+    })();
+</script>
 </body>
 </html>
     """
