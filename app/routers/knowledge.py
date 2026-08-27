@@ -1037,7 +1037,7 @@ async def knowledge_page():
             await api('/bases/' + editingBaseId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         } else {
             const r = await api('/bases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            const newId = r.id || r.base_id || null;
+            const newId = r.kb_id || null;
             if (newId != null) kbId = newId;
         }
         closeModal('baseMask');
