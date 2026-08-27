@@ -87,3 +87,5 @@ async def test_chat_capability_routes_to_conversation_not_assistant_intro():
     from app.orchestrator.langgraph_flow import route_after_capability_understanding
     assert update["capability_request"]["capability"] == "chat"
     assert route_after_capability_understanding(update) == "conversation_node"
+    from app.orchestrator.langgraph_flow import route_after_capability_permission
+    assert route_after_capability_permission(update) == "conversation_node"

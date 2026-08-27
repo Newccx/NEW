@@ -1016,6 +1016,7 @@ def build_graph():
             "query_understanding": "query_understanding",
             "planning": "planning",
             "plan_capabilities": "plan_capabilities",
+            "conversation_node": "conversation_node",
             "data_node": "data_node",
             "knowledge_node": "knowledge_node",
             "order_workflow_node": "order_workflow_node",
