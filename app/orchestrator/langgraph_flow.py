@@ -136,6 +136,13 @@ async def save_user_message(state: AgentState) -> dict:
 
 async def classify_intent(state: AgentState) -> dict:
     """识别业务能力；仅显式传入的兼容意图可绕过该协议。"""
+    # 二次确认是受路由参数约束的确定性操作，不能依赖 LLM 再识别原始差旅字段。
+    if state.get("confirm") and state.get("confirmation_request_id"):
+        request = CapabilityRequest(
+            capability="create_business_trip_request", entities={},
+        )
+        return {"intent": "capability", "capability_request": request.model_dump()}
+
     # 前端兼容入口显式携带旧意图时，保留原有路由。
     if state.get("intent"):
         logger.info(f"前端直达意图: {state['intent']} (输入: {state['user_input'][:50]})")

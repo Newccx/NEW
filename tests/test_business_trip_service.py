@@ -89,13 +89,26 @@ async def test_concurrent_confirmation_consumes_preview_only_once(monkeypatch):
     assert inserts == 1
 
 
-def test_confirmation_only_trip_request_routes_to_trip_node():
-    """确认请求仅携带请求 ID 时不得被必填差旅字段拦截。"""
-    from app.orchestrator.langgraph_flow import route_after_capability_understanding
+@pytest.mark.asyncio
+async def test_raw_confirmation_request_bypasses_llm_and_routes_to_trip_node(monkeypatch):
+    """SSE 原始确认请求必须自行构造差旅能力，不能依赖 LLM 分类。"""
+    from app.orchestrator import langgraph_flow
 
+    async def unexpected_classification(*args, **kwargs):
+        raise AssertionError("确认请求不得调用 LLM 能力分类")
+
+    monkeypatch.setattr(langgraph_flow.planner, "classify_capability", unexpected_classification)
     state = {
+        "user_input": "确认提交",
+        "messages": [],
+        "context": {},
         "confirm": True,
         "confirmation_request_id": "preview-1",
-        "capability_request": {"capability": "create_business_trip_request", "entities": {}},
     }
-    assert route_after_capability_understanding(state) == "business_trip_node"
+    update = await langgraph_flow.classify_intent(state)
+    state.update(update)
+
+    assert state["capability_request"] == {
+        "capability": "create_business_trip_request", "entities": {}, "capabilities": [],
+    }
+    assert langgraph_flow.route_after_capability_understanding(state) == "business_trip_node"
