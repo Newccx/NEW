@@ -1224,6 +1224,38 @@ async def _resolve_source_meta(tenant_id: int, chunk: dict) -> dict:
     return meta
 
 
+async def _expand_to_parent(tenant_id: int, chunk: dict) -> dict:
+    """父子分块：命中子块时用父块内容替换（子块检索、父块返回）。非 doc 或非子块原样返回。"""
+    try:
+        if chunk.get("source_type") != "doc":
+            return chunk
+        doc_id = chunk.get("source_id")
+        ci = chunk.get("chunk_index")
+        if doc_id is None or ci is None:
+            return chunk
+        rows = await _execute_read(
+            "SELECT parent_chunk_index FROM knowledge_chunks "
+            "WHERE tenant_id = :tid AND doc_id = :doc_id AND chunk_index = :ci LIMIT 1",
+            {"tid": tenant_id, "doc_id": doc_id, "ci": ci},
+        )
+        if not rows:
+            return chunk
+        pci = rows[0].get("parent_chunk_index")
+        if pci is None or pci < 0:
+            return chunk
+        parent_rows = await _execute_read(
+            "SELECT content FROM knowledge_chunks "
+            "WHERE tenant_id = :tid AND doc_id = :doc_id AND chunk_index = :pci LIMIT 1",
+            {"tid": tenant_id, "doc_id": doc_id, "pci": pci},
+        )
+        if parent_rows:
+            chunk["content"] = parent_rows[0].get("content", "")
+            chunk["parent_content"] = True
+    except Exception:
+        logger.warning("父子块展开失败，降级为原样返回", exc_info=True)
+    return chunk
+
+
 def _build_filter(tenant_id: int, kb_ids: list[int] | None, source_type: str | None = None,
                   source_types: list[str] | None = None) -> str:
     """构造 Milvus filter 表达式（仅内部调用，绝不让调用方传原始 filter）。"""
@@ -1356,6 +1388,7 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
         # 4. 溯源组装 + 取前 top_k
         top = raw_chunks[:top_k]
         for c in top:
+            await _expand_to_parent(tenant_id, c)
             c["source"] = await _resolve_source_meta(tenant_id, c)
         chunks = top
     except Exception as e:
@@ -1422,6 +1455,7 @@ async def search_images(tenant_id: int, kb_ids: list[int] | None = None, query: 
             })
 
         for c in raw_chunks:
+            await _expand_to_parent(tenant_id, c)
             meta = await _resolve_source_meta(tenant_id, c)
             if c["source_type"] == "image":
                 rows = await _execute_read(
