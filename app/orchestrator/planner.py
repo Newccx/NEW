@@ -94,7 +94,7 @@ CAPABILITY_CLASSIFY_PROMPT = """你是企业业务能力识别器。根据对话
 可用能力及必填实体：
 {capabilities}
 
-语义边界：用户问“你是谁”“你能做什么”时选择 describe_assistant；用户问“我是谁”时选择 get_my_profile；用户问自己的权限时选择 get_my_permissions。不得把“你”和“我”混为同一能力。
+语义边界：只有用户明确询问“你是谁”“你是什么助手”“你能做什么”时才选择 describe_assistant。问候、闲聊、质疑、纠错、追问、情绪表达，以及“你可以查询天气吗”这类具体能力问题，一律选择 chat，绝不能选择 describe_assistant。用户问“我是谁”时选择 get_my_profile；用户问自己的权限时选择 get_my_permissions。不得把“你”和“我”混为同一能力。
 
 对话历史：
 {conversation_history}

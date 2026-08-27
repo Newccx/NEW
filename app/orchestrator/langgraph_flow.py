@@ -924,6 +924,7 @@ def route_after_capability_understanding(state: AgentState) -> str:
         return "plan_capabilities"
     definition = registry.get(request.capability)
     handlers = {
+        "conversation": "conversation_node",
         "order_workflow": "order_workflow_node",
         "profile": "profile_capability_node", "assistant": "profile_capability_node",
         "permissions": "profile_capability_node",

@@ -25,6 +25,7 @@ class CapabilityRegistry:
 
 
 registry = CapabilityRegistry((
+    CapabilityDefinition(name="chat", handler="conversation"),
     CapabilityDefinition(name="describe_assistant", handler="assistant"),
     CapabilityDefinition(name="get_my_profile", handler="profile"),
     CapabilityDefinition(name="get_my_permissions", handler="permissions"),

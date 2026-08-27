@@ -36,6 +36,7 @@ def test_registry_rejects_unregistered_capability():
 def test_registry_contains_all_first_phase_capabilities():
     """第一期业务能力必须完整登记在唯一白名单中。"""
     assert set(registry.names()) == {
+        "chat", "describe_assistant",
         "get_my_profile", "get_my_permissions", "get_my_orders",
         "get_order_workflow", "get_order_current_approver", "get_travel_policy",
         "create_task", "create_business_trip_request", "query_business_data",
@@ -76,3 +77,13 @@ async def test_production_classification_malformed_output_never_routes_to_data_n
         update = await classify_intent({"user_input": "查询数据", "messages": [], "context": {}})
     assert update["intent"] == "need_input"
     assert route_by_intent(update) == "need_input_node"
+
+
+@pytest.mark.asyncio
+async def test_chat_capability_routes_to_conversation_not_assistant_intro():
+    """问候和质疑由 LLM 选择 chat，不能固定自我介绍。"""
+    with patch("app.orchestrator.planner.llm_client.chat", AsyncMock(return_value='{"capability":"chat","entities":{}}')):
+        update = await classify_intent({"user_input": "你好", "messages": [], "context": {}})
+    from app.orchestrator.langgraph_flow import route_after_capability_understanding
+    assert update["capability_request"]["capability"] == "chat"
+    assert route_after_capability_understanding(update) == "conversation_node"
