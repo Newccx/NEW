@@ -304,7 +304,17 @@ async def delete_base(tenant_id: int, kb_id: int) -> bool:
     await _execute_write("DELETE FROM faq_pairs WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
     await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
     await _execute_write("DELETE FROM knowledge_documents WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
+    # 删图片记录前先取 file_path，随后删磁盘文件（照 delete_document 模式）
+    img_rows = await _execute_read(
+        "SELECT id, file_path FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid",
+        {"tid": tenant_id, "kid": kb_id},
+    )
     await _execute_write("DELETE FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
+    for img in img_rows:
+        try:
+            os.remove(os.path.join(settings.knowledge_upload_dir, img["file_path"]))
+        except OSError:
+            pass  # 文件缺失忽略
     affected = await _execute_write("DELETE FROM knowledge_bases WHERE tenant_id = :tid AND id = :kid", {"tid": tenant_id, "kid": kb_id})
     if affected > 0:
         await faq_cache.invalidate_kb(tenant_id, kb_id)
@@ -846,6 +856,8 @@ async def create_image(tenant_id: int, kb_id: int, data: bytes, mime_type: str =
                        caption: str = "", folder_id: int = 0, doc_id: int | None = None,
                        origin: str = "upload", created_by=None) -> dict:
     """图片入库 + 向量化。SHA256 去重；caption 缺省用文件名。"""
+    if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
+        raise ValueError("所属文件夹不存在")
     image_hash = hashlib.sha256(data).hexdigest()
     exists = await _execute_read(
         "SELECT id FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND image_hash = :h LIMIT 1",
@@ -855,7 +867,11 @@ async def create_image(tenant_id: int, kb_id: int, data: bytes, mime_type: str =
         return {"image_id": exists[0]["id"], "duplicated": True}
 
     ext = _mime_ext(mime_type)
-    rel_path = await _save_image_file(tenant_id, kb_id, image_hash, ext, data)
+    try:
+        rel_path = await _save_image_file(tenant_id, kb_id, image_hash, ext, data)
+    except OSError as e:
+        logger.warning(f"图片写盘失败（kb={kb_id}）: {e}")
+        rel_path = ""
     caption = (caption or "").strip() or f"{image_hash}{ext}"
 
     image_id = await _insert_get_id(

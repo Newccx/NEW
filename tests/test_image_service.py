@@ -34,12 +34,15 @@ def test_create_image_inserts_and_indexes(monkeypatch):
         return f"{tid}/{kid}/{h}{ext}"
     async def fake_index(tid, kid, iid, data, mime, caption):
         captured["indexed"] = iid
+    async def fake_validate_folder(tid, kid, fid):
+        return True
 
     monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
     monkeypatch.setattr(knowledge_service, "_insert_get_id", fake_insert)
     monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
     monkeypatch.setattr(knowledge_service, "_save_image_file", fake_save)
     monkeypatch.setattr(knowledge_service, "_index_image", fake_index)
+    monkeypatch.setattr(knowledge_service, "_validate_folder", fake_validate_folder)
 
     result = asyncio.run(knowledge_service.create_image(
         1, 1, b"imgdata", mime_type="image/png", caption="采购单截图", folder_id=3,
@@ -48,3 +51,15 @@ def test_create_image_inserts_and_indexes(monkeypatch):
     assert captured["insert_params"]["folder_id"] == 3
     assert captured["insert_params"]["caption"] == "采购单截图"
     assert captured["indexed"] == 7
+
+
+def test_create_image_rejects_invalid_folder(monkeypatch):
+    async def fake_validate_folder(tid, kid, fid):
+        return False
+    monkeypatch.setattr(knowledge_service, "_validate_folder", fake_validate_folder)
+
+    try:
+        asyncio.run(knowledge_service.create_image(1, 1, b"imgdata", folder_id=3))
+        assert False, "应抛出 ValueError"
+    except ValueError as e:
+        assert "文件夹不存在" in str(e)
