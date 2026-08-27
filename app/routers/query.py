@@ -51,8 +51,10 @@ def _build_reply_text(result: dict) -> str:
     供复制、实时展示、历史回看共用，保证三处格式一致。
     """
     reply_text = result.get("message") or ""
-    if result.get("data"):
-        md = _data_to_markdown(result.get("data"))
+    data = result.get("data")
+    # 通用查询结果是行列表；业务能力结果是结构化对象，不能按 data[0] 渲染。
+    if isinstance(data, list) and data:
+        md = _data_to_markdown(data)
         reply_text = (result["message"] + "\n\n" + md) if result.get("message") else md
     return reply_text
 
