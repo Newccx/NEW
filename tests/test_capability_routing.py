@@ -51,8 +51,8 @@ def test_approval_word_is_not_a_write_complexity_signal():
 
 
 @pytest.mark.asyncio
-async def test_unimplemented_order_handler_returns_structured_need_input():
-    """订单流程处理器接入前只能返回带能力和追踪号的安全结果。"""
+async def test_order_handler_without_snapshot_returns_structured_need_input():
+    """已接入的订单流程处理器缺少权限快照时必须安全拒绝。"""
     result = await langgraph_flow.order_workflow_node({
         "capability_request": {
             "capability": "get_order_workflow",
@@ -64,7 +64,7 @@ async def test_unimplemented_order_handler_returns_structured_need_input():
     assert result["result"] == {
         "status": "need_input",
         "capability": "get_order_workflow",
-        "message": "订单审批流程查询能力暂未接入，请稍后再试",
+        "message": "订单审批流程权限信息不完整，请稍后再试",
         "data": {"missing_fields": []},
         "trace_id": "trace-4",
     }
