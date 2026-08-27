@@ -304,6 +304,7 @@ async def delete_base(tenant_id: int, kb_id: int) -> bool:
     await _execute_write("DELETE FROM faq_pairs WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
     await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
     await _execute_write("DELETE FROM knowledge_documents WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
+    await _execute_write("DELETE FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid", {"tid": tenant_id, "kid": kb_id})
     affected = await _execute_write("DELETE FROM knowledge_bases WHERE tenant_id = :tid AND id = :kid", {"tid": tenant_id, "kid": kb_id})
     if affected > 0:
         await faq_cache.invalidate_kb(tenant_id, kb_id)
@@ -548,6 +549,23 @@ async def reindex_document(tenant_id: int, kb_id: int, doc_id: int) -> bool:
 
 
 async def delete_document(tenant_id: int, kb_id: int, doc_id: int) -> bool:
+    # 删除关联图片（向量 + 记录 + 文件）
+    img_rows = await _execute_read(
+        "SELECT id, file_path FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id",
+        {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id},
+    )
+    for img in img_rows:
+        await _delete_milvus_by_filter(f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'image' and source_id == {img['id']}")
+    if img_rows:
+        await _execute_write(
+            "DELETE FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id",
+            {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id},
+        )
+    for img in img_rows:
+        try:
+            os.remove(os.path.join(settings.knowledge_upload_dir, img["file_path"]))
+        except OSError:
+            pass  # 文件缺失忽略
     await _delete_milvus_by_filter(f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'doc' and source_id == {doc_id}")
     await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id", {"tid": tenant_id, "kid": kb_id, "doc_id": doc_id})
     affected = await _execute_write(
@@ -929,6 +947,12 @@ async def delete_folder(tenant_id: int, kb_id: int, folder_id: int) -> dict:
     )
     if faq:
         return {"deleted": False, "reason": "文件夹下存在 FAQ，请先移出"}
+    img = await _execute_read(
+        "SELECT id FROM knowledge_images WHERE tenant_id = :tid AND kb_id = :kid AND folder_id = :fid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    if img:
+        return {"deleted": False, "reason": "文件夹下存在图片，请先移出"}
     affected = await _execute_write(
         "DELETE FROM knowledge_folders WHERE tenant_id = :tid AND kb_id = :kid AND id = :fid",
         {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
