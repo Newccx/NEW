@@ -76,6 +76,8 @@ async def sync_from_login(tenant_id: int, user_id: int, dept_id=None,
         department = ""
         if dept_id:
             try:
+                # sys_dept 是 ERP 全局部门主数据表（与 sys_role/sys_permission 同为全局字典，
+                # 不带 tenant_id 隔离）；dept_id 来自本租户用户的 sys_user 行，无跨租户泄漏，故豁免 tenant_id 过滤。
                 rows = await _execute_read(
                     "SELECT name FROM sys_dept WHERE id = :did LIMIT 1", {"did": dept_id},
                 )
