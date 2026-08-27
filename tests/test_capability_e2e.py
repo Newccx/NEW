@@ -40,3 +40,30 @@ async def test_business_questions_return_validated_capability_route(
 
     assert update["capability_request"]["capability"] == expected_capability
     assert route_after_capability_understanding(update) == expected_route
+
+
+@pytest.mark.asyncio
+async def test_orchestrator_error_keeps_sse_result_contract(monkeypatch):
+    """编排异常仍须返回可关联的能力和追踪号。"""
+    from app.orchestrator import orchestrator as orchestrator_module
+
+    class ExplodingGraph:
+        async def ainvoke(self, state):
+            raise RuntimeError("模拟编排故障")
+
+    async def empty_messages(session_id):
+        return []
+
+    async def empty_context(session_id):
+        return {}
+
+    monkeypatch.setattr(orchestrator_module, "get_graph", lambda: ExplodingGraph())
+    monkeypatch.setattr("app.memory.session_memory.get_messages", empty_messages)
+    monkeypatch.setattr("app.memory.session_memory.get_context", empty_context)
+    result = await orchestrator_module.Orchestrator().process(
+        user_input="查询我的权限", session_id="test", user_id=12, tenant_id=1,
+    )
+
+    assert result["status"] == "error"
+    assert result["capability"] == "unknown"
+    assert result["trace_id"]

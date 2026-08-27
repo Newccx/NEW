@@ -139,6 +139,7 @@ async def natural_language_query_stream(
     user_id = user_info["user_id"]
     tenant_id = user_info.get("tenant_id", 1)
     sid = session_id or str(uuid.uuid4())
+    stream_trace_id = str(uuid.uuid4())
 
     # 提取用户数据权限（行级安全）
     user_permissions = {
@@ -196,7 +197,10 @@ async def natural_language_query_stream(
                 logger.error(f"流式查询执行失败: {e}", exc_info=True)
                 await queue.put({
                     "type": "result",
-                    "data": {"status": "error", "message": f"查询执行失败: {e}", "error_code": "EXECUTION_ERROR"},
+                    "data": {
+                        "status": "error", "message": f"查询执行失败: {e}", "error_code": "EXECUTION_ERROR",
+                        "capability": "unknown", "trace_id": stream_trace_id,
+                    },
                 })
             finally:
                 # 结束哨兵：通知主循环停止，SSE 响应正常关闭

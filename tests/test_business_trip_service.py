@@ -2,6 +2,7 @@
 
 import pytest
 import asyncio
+from datetime import datetime, timedelta
 
 from app.services.business_trip_service import BusinessTripService
 
@@ -87,6 +88,20 @@ async def test_concurrent_confirmation_consumes_preview_only_once(monkeypatch):
     assert first_result.status == "ok"
     assert second.status == "denied"
     assert inserts == 1
+
+
+@pytest.mark.asyncio
+async def test_expired_preview_cannot_be_confirmed(monkeypatch):
+    """超过确认时限的预览必须失效，不能再创建差旅申请。"""
+    now = datetime(2026, 9, 1, 9, 0, 0)
+    service = BusinessTripService(now=lambda: now)
+    preview = await service.preview(TRIP_INPUT, user_id=12)
+    monkeypatch.setattr(service, "_now", lambda: now + timedelta(minutes=16))
+
+    result = await service.create_confirmed(preview.data["request_id"], user_id=12)
+
+    assert result.status == "denied"
+    assert result.message == "确认请求不存在或已失效"
 
 
 @pytest.mark.asyncio

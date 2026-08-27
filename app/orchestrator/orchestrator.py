@@ -134,4 +134,7 @@ class Orchestrator:
         except Exception as e:
             logger.error(f"编排执行失败: {e}", exc_info=True)
             err_msg = str(e) if str(e) else f"执行超时（{type(e).__name__}），请稍后重试"
-            return {"status": "error", "message": err_msg, "error_code": "EXECUTION_ERROR"}
+            return {
+                "status": "error", "message": err_msg, "error_code": "EXECUTION_ERROR",
+                "capability": "unknown", "trace_id": trace_id,
+            }
