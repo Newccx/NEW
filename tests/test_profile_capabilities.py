@@ -85,6 +85,26 @@ async def test_profile_returns_saved_preferred_name(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_set_preferred_name_persists_and_confirms(monkeypatch):
+    """设置称呼必须写入用户记忆，随后身份查询才能读取到它。"""
+    from app.orchestrator import capability_handlers as module
+
+    saved = {}
+
+    class FakeMemory:
+        async def set_preferred_name(self, user_id, preferred_name):
+            saved["value"] = (user_id, preferred_name)
+            return True
+
+    monkeypatch.setattr(module, "user_memory", FakeMemory())
+    result = await ProfileCapabilityHandler().set_preferred_name(user_id=12, preferred_name="洪哥")
+
+    assert saved["value"] == (12, "洪哥")
+    assert result.data == {"preferred_name": "洪哥"}
+    assert result.message == "好的，之后我叫你洪哥。"
+
+
+@pytest.mark.asyncio
 async def test_assistant_identity_does_not_read_user_profile(monkeypatch):
     """“你是谁”只说明助手自身，不能查询当前登录用户。"""
     from app.orchestrator import capability_handlers as module

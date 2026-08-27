@@ -37,7 +37,7 @@ def test_registry_contains_all_first_phase_capabilities():
     """第一期业务能力必须完整登记在唯一白名单中。"""
     assert set(registry.names()) == {
         "chat", "describe_assistant",
-        "get_my_profile", "get_my_permissions", "get_my_orders",
+        "get_my_profile", "set_preferred_name", "get_my_permissions", "get_my_orders",
         "get_order_workflow", "get_order_current_approver", "get_travel_policy",
         "create_task", "create_business_trip_request", "query_business_data",
         "query_knowledge",
@@ -89,3 +89,18 @@ async def test_chat_capability_routes_to_conversation_not_assistant_intro():
     assert route_after_capability_understanding(update) == "conversation_node"
     from app.orchestrator.langgraph_flow import route_after_capability_permission
     assert route_after_capability_permission(update) == "conversation_node"
+
+
+@pytest.mark.asyncio
+async def test_name_preference_capability_routes_to_profile_handler():
+    """明确设置称呼必须进入可持久化的资料能力，而非闲聊节点。"""
+    with patch(
+        "app.orchestrator.planner.llm_client.chat",
+        AsyncMock(return_value='{"capability":"set_preferred_name","entities":{"preferred_name":"洪哥"}}'),
+    ):
+        update = await classify_intent({"user_input": "以后叫我洪哥", "messages": [], "context": {}})
+
+    from app.orchestrator.langgraph_flow import route_after_capability_understanding
+    assert update["capability_request"]["capability"] == "set_preferred_name"
+    assert update["capability_request"]["entities"] == {"preferred_name": "洪哥"}
+    assert route_after_capability_understanding(update) == "profile_capability_node"
