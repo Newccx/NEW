@@ -391,19 +391,23 @@ async def list_documents(tenant_id: int, kb_id: int, page: int = 1, page_size: i
 
 
 async def create_document(tenant_id: int, kb_id: int, title: str, content: str, category: str = "",
-                          tags: str = "", source_type: str = "text", file_name: str = "", created_by=None) -> dict:
+                          tags: str = "", source_type: str = "text", file_name: str = "", created_by=None,
+                          folder_id: int = 0, file_type: str = "", chunk_method: str = "paragraph") -> dict:
     title = (title or "").strip()
     if not title or not content:
         raise ValueError("文档标题与正文不能为空")
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     doc_id = await _insert_get_id(
         """
-        INSERT INTO knowledge_documents (tenant_id, kb_id, title, source_type, file_name, content, content_hash, category, tags, status, index_status, created_by)
-        VALUES (:tid, :kid, :title, :st, :fn, :content, :chash, :category, :tags, 'active', 'pending', :created_by)
+        INSERT INTO knowledge_documents (tenant_id, kb_id, folder_id, title, source_type, file_type,
+            file_name, content, content_hash, category, tags, chunk_size, chunk_method, status, index_status, created_by)
+        VALUES (:tid, :kid, :folder_id, :title, :st, :file_type, :fn, :content, :chash, :category, :tags,
+            :chunk_size, :chunk_method, 'active', 'pending', :created_by)
         """,
-        {"tid": tenant_id, "kid": kb_id, "title": title, "st": source_type, "fn": file_name,
-         "content": content, "chash": content_hash, "category": category or "", "tags": tags or "",
-         "created_by": created_by},
+        {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "title": title, "st": source_type,
+         "file_type": file_type, "fn": file_name, "content": content, "chash": content_hash,
+         "category": category or "", "tags": tags or "", "chunk_size": settings.knowledge_chunk_size,
+         "chunk_method": chunk_method, "created_by": created_by},
     )
 
     chunks = chunk_text(content, settings.knowledge_chunk_size)
@@ -433,7 +437,8 @@ async def get_document(tenant_id: int, kb_id: int, doc_id: int) -> dict | None:
     return rows[0] if rows else None
 
 
-async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, content=None, category=None, tags=None) -> dict | None:
+async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, content=None, category=None,
+                          tags=None, folder_id=None, file_type=None, updated_by=None) -> dict | None:
     doc = await get_document(tenant_id, kb_id, doc_id)
     if doc is None:
         return None
@@ -447,6 +452,15 @@ async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, c
     if tags is not None:
         sets.append("tags = :tags")
         params["tags"] = tags
+    if folder_id is not None:
+        sets.append("folder_id = :folder_id")
+        params["folder_id"] = folder_id
+    if file_type is not None:
+        sets.append("file_type = :file_type")
+        params["file_type"] = file_type
+    if updated_by is not None:
+        sets.append("updated_by = :updated_by")
+        params["updated_by"] = updated_by
     if content is not None:
         sets.append("content = :content")
         params["content"] = content

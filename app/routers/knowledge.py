@@ -43,6 +43,9 @@ class DocCreate(BaseModel):
     content: str
     category: str = ""
     tags: str = ""
+    folder_id: int = 0
+    file_type: str = ""
+    chunk_method: str = "paragraph"
 
 
 class DocUpdate(BaseModel):
@@ -50,6 +53,8 @@ class DocUpdate(BaseModel):
     content: Optional[str] = None
     category: Optional[str] = None
     tags: Optional[str] = None
+    folder_id: Optional[int] = None
+    file_type: Optional[str] = None
 
 
 class StatusBody(BaseModel):
@@ -158,6 +163,7 @@ async def create_document(kb_id: int, body: DocCreate, user_info: dict = Depends
         result = await knowledge_service.create_document(
             user_info["tenant_id"], kb_id, body.title, body.content,
             body.category, body.tags, source_type="text", created_by=user_info.get("user_id"),
+            folder_id=body.folder_id, file_type=body.file_type, chunk_method=body.chunk_method,
         )
         return {"status": "ok", **result}
     except ValueError as e:
@@ -186,6 +192,7 @@ async def upload_document(kb_id: int, file: UploadFile = File(...),
         result = await knowledge_service.create_document(
             user_info["tenant_id"], kb_id, title, content,
             category, "", source_type="upload", file_name=filename, created_by=user_info.get("user_id"),
+            file_type=ext.lstrip("."),
         )
         return {"status": "ok", **result}
     except ValueError as e:
@@ -203,7 +210,8 @@ async def get_document(kb_id: int, doc_id: int, user_info: dict = Depends(requir
 @router.put("/bases/{kb_id}/docs/{doc_id}")
 async def update_document(kb_id: int, doc_id: int, body: DocUpdate, user_info: dict = Depends(require_knowledge_admin)):
     doc = await knowledge_service.update_document(
-        user_info["tenant_id"], kb_id, doc_id, body.title, body.content, body.category, body.tags
+        user_info["tenant_id"], kb_id, doc_id, body.title, body.content, body.category, body.tags,
+        body.folder_id, body.file_type, user_info.get("user_id"),
     )
     if doc is None:
         raise HTTPException(status_code=404, detail="文档不存在")
