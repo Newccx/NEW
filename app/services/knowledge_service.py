@@ -184,12 +184,24 @@ def _split_long_chunk(text: str, chunk_size: int) -> list[str]:
     return [p for p in parts if p]
 
 
-def chunk_text(content: str, chunk_size: int = 500) -> list[str]:
-    """轻量切块：统一换行 → 按空行分段 → 短段聚合 → 超长段按句子边界切分。"""
+_MARKDOWN_HEADING_RE = re.compile(r"^#{1,6}\s", re.MULTILINE)
+
+
+def _normalize_newlines(content: str) -> str:
+    """统一换行符为 \n。"""
+    return content.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _split_paragraphs(content: str) -> list[str]:
+    """按空行分段，去除首尾空白并过滤空段。"""
+    return [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]
+
+
+def _chunk_paragraph(content: str, chunk_size: int) -> list[str]:
+    """段落切块：统一换行 → 按空行分段 → 短段聚合 → 超长段按句子边界切分。"""
     if not content:
         return []
-    content = content.replace("\r\n", "\n").replace("\r", "\n")
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", content) if p.strip()]
+    paragraphs = _split_paragraphs(_normalize_newlines(content))
 
     merged = []
     buf = ""
@@ -211,6 +223,101 @@ def chunk_text(content: str, chunk_size: int = 500) -> list[str]:
         else:
             result.extend(_split_long_chunk(c, chunk_size))
     return [c for c in result if c.strip()]
+
+
+def _chunk_fixed(content: str, chunk_size: int) -> list[str]:
+    """固定长度切块：每 chunk_size 字切一块，切点优先回退到句子边界；不跨空行段落聚合。"""
+    if not content:
+        return []
+    paragraphs = _split_paragraphs(_normalize_newlines(content))
+    result = []
+    for p in paragraphs:
+        if len(p) <= chunk_size:
+            result.append(p)
+        else:
+            result.extend(_split_long_chunk(p, chunk_size))
+    return [c for c in result if c.strip()]
+
+
+def _chunk_markdown(content: str, chunk_size: int) -> list[str]:
+    """Markdown 切块：按 ^#{1,6} 标题行切段，标题行保留为块首行；无标题退回段落切块。"""
+    if not content:
+        return []
+    text = _normalize_newlines(content)
+    matches = list(_MARKDOWN_HEADING_RE.finditer(text))
+    if not matches:
+        return _chunk_paragraph(text, chunk_size)
+
+    sections = []
+    # 首个标题之前的内容作为引导段
+    if matches[0].start() > 0:
+        pre = text[:matches[0].start()].strip()
+        if pre:
+            sections.append(pre)
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        sections.append(text[m.start():end].strip())
+
+    result = []
+    for sec in sections:
+        if not sec:
+            continue
+        if len(sec) <= chunk_size:
+            result.append(sec)
+        else:
+            result.extend(_split_long_chunk(sec, chunk_size))
+    return [c for c in result if c.strip()]
+
+
+def chunk_text(content: str, chunk_size: int = 500, chunk_method: str = "paragraph") -> list[str]:
+    """文档切块入口：按 chunk_method 选择分割策略。
+
+    - paragraph：段落聚合切块（默认，兼容历史行为）
+    - fixed：固定长度切块，不跨空行段落聚合
+    - markdown：按 Markdown 标题切段
+    其它值抛 ValueError。
+    """
+    if chunk_method == "paragraph":
+        return _chunk_paragraph(content, chunk_size)
+    if chunk_method == "fixed":
+        return _chunk_fixed(content, chunk_size)
+    if chunk_method == "markdown":
+        return _chunk_markdown(content, chunk_size)
+    raise ValueError("不支持的分块方式")
+
+
+def chunk_parent_child(content: str, parent_size: int = 1000, child_size: int = 300) -> list[dict]:
+    """父子分块：先按段落聚合出父块（目标 parent_size），再把每个父块按 child_size 切子块。
+
+    返回 list[dict]，每项含 chunk_index / parent_chunk_index / content / to_index 四键：
+    - 父块：chunk_index 0..P-1，parent_chunk_index=-1，to_index=False
+    - 子块：chunk_index P..P+N-1（接在父块后全局递增），parent_chunk_index=对应父块 chunk_index，to_index=True
+    """
+    parents = _chunk_paragraph(content, parent_size)
+    result = []
+    for p_idx, parent in enumerate(parents):
+        result.append({
+            "chunk_index": p_idx,
+            "parent_chunk_index": -1,
+            "content": parent,
+            "to_index": False,
+        })
+
+    next_index = len(parents)
+    for p_idx, parent in enumerate(parents):
+        if len(parent) <= child_size:
+            children = [parent]
+        else:
+            children = _split_long_chunk(parent, child_size)
+        for child in children:
+            result.append({
+                "chunk_index": next_index,
+                "parent_chunk_index": p_idx,
+                "content": child,
+                "to_index": True,
+            })
+            next_index += 1
+    return result
 
 
 # ─────────────────────── 知识库 ───────────────────────
