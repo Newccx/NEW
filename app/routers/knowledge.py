@@ -230,10 +230,18 @@ async def upload_documents_batch(kb_id: int, body: BatchUploadBody,
     # 逐条入库：单条失败记入结果，不中断其余文件
     results = []
     for item in body.files:
-        filename = item.file_name or ""
+        # basename 去路径成分，防止 file_name 含目录导致 file_type 误判
+        filename = os.path.basename(item.file_name or "")
         ext = os.path.splitext(filename)[1].lower().lstrip(".")
         title = os.path.splitext(filename)[0] or "未命名文档"
         try:
+            # 服务端校验（与单文件上传对齐）：后缀白名单 + 非空 + 大小上限
+            if ext not in ("txt", "md"):
+                raise ValueError("仅支持 .txt / .md 文件")
+            if not item.content:
+                raise ValueError("文件内容为空")
+            if len(item.content.encode("utf-8")) > settings.knowledge_max_upload_mb * 1024 * 1024:
+                raise ValueError(f"文件大小超过 {settings.knowledge_max_upload_mb}MB 上限")
             result = await knowledge_service.create_document(
                 user_info["tenant_id"], kb_id, title, item.content,
                 item.category, "", source_type="upload", file_name=filename,
@@ -802,7 +810,7 @@ async def knowledge_page():
             <div class="field"><label>标题</label><input id="docTitle" placeholder="请输入文档标题"></div>
             <div class="field"><label>分类</label><input id="docCategory" placeholder="如：产品 / 采购 / 财务"></div>
             <div class="field"><label>标签（逗号分隔）</label><input id="docTags" placeholder="如：手册, 操作, v3"></div>
-            <div class="field"><label>分块方式</label><select id="docChunkMethod"></select></div>
+            <div class="field"><label>分块方式</label><select id="docChunkMethod"></select><div class="hint" id="docChunkMethodHint" style="display:none">分块方式在创建时确定，编辑不可修改</div></div>
             <div class="field"><label>所属文件夹</label><select id="docFolder"></select></div>
             <div class="field"><label>正文</label><textarea id="docContent" placeholder="粘贴文档正文…" style="min-height:160px"></textarea></div>
         </div>
@@ -1105,6 +1113,8 @@ async def knowledge_page():
         document.getElementById('docCategory').value = d ? (d.category || '') : '';
         document.getElementById('docTags').value = d ? (d.tags || '') : '';
         document.getElementById('docChunkMethod').innerHTML = chunkMethodOptions(d ? (d.chunk_method || 'paragraph') : 'paragraph');
+        document.getElementById('docChunkMethod').disabled = !!id;
+        document.getElementById('docChunkMethodHint').style.display = id ? '' : 'none';
         document.getElementById('docFolder').innerHTML = folderOptions(d ? d.folder_id : 0);
         document.getElementById('docContent').value = d ? (d.content || '') : '';
         openModal('docMask');

@@ -102,7 +102,126 @@ def test_upload_batch_single_failure_not_interrupt(monkeypatch):
     assert data["results"][2]["ok"] is True
 
 
-def test_upload_batch_empty_filename_title_fallback(monkeypatch):
+def test_upload_batch_empty_filename_rejected(monkeypatch):
+    """空文件名（无后缀）应被后缀白名单拒绝，且不调用 create_document"""
+    from app.routers import knowledge
+    calls = []
+
+    async def fake_create(tenant_id, kb_id, title, content, category="", tags="", source_type="text",
+                          file_name="", created_by=None, folder_id=0, file_type="", chunk_method="paragraph",
+                          chunk_size=None):
+        calls.append(title)
+        return {"doc_id": 1}
+
+    monkeypatch.setattr(knowledge.knowledge_service, "create_document", fake_create)
+
+    client = TestClient(app)
+    res = client.post("/api/v1/knowledge/bases/1/docs/upload-batch", json={
+        "files": [
+            {"file_name": "", "content": "正文"},
+        ]
+    }, headers=_admin_headers())
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["results"][0]["ok"] is False
+    assert "仅支持 .txt / .md" in data["results"][0]["error"]
+    assert len(calls) == 0  # 非法文件名不调 create_document
+
+
+def test_upload_batch_invalid_suffix_rejected(monkeypatch):
+    """非法后缀（.exe）应记入该条 results 的 error，不中断其余合法文件"""
+    from app.routers import knowledge
+    calls = []
+
+    async def fake_create(tenant_id, kb_id, title, content, category="", tags="", source_type="text",
+                          file_name="", created_by=None, folder_id=0, file_type="", chunk_method="paragraph",
+                          chunk_size=None):
+        calls.append(title)
+        return {"doc_id": len(calls)}
+
+    monkeypatch.setattr(knowledge.knowledge_service, "create_document", fake_create)
+
+    client = TestClient(app)
+    res = client.post("/api/v1/knowledge/bases/1/docs/upload-batch", json={
+        "files": [
+            {"file_name": "evil.exe", "content": "恶意内容"},
+            {"file_name": "正常.txt", "content": "正文A"},
+        ]
+    }, headers=_admin_headers())
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["results"][0]["ok"] is False
+    assert "仅支持 .txt / .md" in data["results"][0]["error"]
+    assert data["results"][1]["ok"] is True
+    assert len(calls) == 1  # 仅合法文件调 create_document
+
+
+def test_upload_batch_empty_content_rejected(monkeypatch):
+    """空内容应记入该条 results 的 error，不中断其余合法文件"""
+    from app.routers import knowledge
+    calls = []
+
+    async def fake_create(tenant_id, kb_id, title, content, category="", tags="", source_type="text",
+                          file_name="", created_by=None, folder_id=0, file_type="", chunk_method="paragraph",
+                          chunk_size=None):
+        calls.append(title)
+        return {"doc_id": len(calls)}
+
+    monkeypatch.setattr(knowledge.knowledge_service, "create_document", fake_create)
+
+    client = TestClient(app)
+    res = client.post("/api/v1/knowledge/bases/1/docs/upload-batch", json={
+        "files": [
+            {"file_name": "空.md", "content": ""},
+            {"file_name": "正常.txt", "content": "正文A"},
+        ]
+    }, headers=_admin_headers())
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["results"][0]["ok"] is False
+    assert "文件内容为空" in data["results"][0]["error"]
+    assert data["results"][1]["ok"] is True
+    assert len(calls) == 1
+
+
+def test_upload_batch_oversize_rejected(monkeypatch):
+    """超大小内容应记入该条 results 的 error，不中断其余合法文件"""
+    from app.routers import knowledge
+    calls = []
+
+    async def fake_create(tenant_id, kb_id, title, content, category="", tags="", source_type="text",
+                          file_name="", created_by=None, folder_id=0, file_type="", chunk_method="paragraph",
+                          chunk_size=None):
+        calls.append(title)
+        return {"doc_id": len(calls)}
+
+    monkeypatch.setattr(knowledge.knowledge_service, "create_document", fake_create)
+
+    from app.config import settings
+    max_bytes = settings.knowledge_max_upload_mb * 1024 * 1024
+    big_content = "A" * (max_bytes + 1)
+
+    client = TestClient(app)
+    res = client.post("/api/v1/knowledge/bases/1/docs/upload-batch", json={
+        "files": [
+            {"file_name": "超大.md", "content": big_content},
+            {"file_name": "正常.txt", "content": "正文A"},
+        ]
+    }, headers=_admin_headers())
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["results"][0]["ok"] is False
+    assert "MB 上限" in data["results"][0]["error"]
+    assert data["results"][1]["ok"] is True
+    assert len(calls) == 1
+
+
+def test_upload_batch_basename_strips_path(monkeypatch):
+    """file_name 含路径成分时，basename 去掉目录，file_type 取纯文件名后缀"""
     from app.routers import knowledge
     calls = []
 
@@ -117,10 +236,13 @@ def test_upload_batch_empty_filename_title_fallback(monkeypatch):
     client = TestClient(app)
     res = client.post("/api/v1/knowledge/bases/1/docs/upload-batch", json={
         "files": [
-            {"file_name": "", "content": "正文"},
+            {"file_name": "../../etc/evil.txt", "content": "正文"},
         ]
     }, headers=_admin_headers())
 
     assert res.status_code == 200
-    assert calls[0]["title"] == "未命名文档"
-    assert calls[0]["file_type"] == ""
+    data = res.json()
+    assert data["results"][0]["ok"] is True
+    assert calls[0]["file_name"] == "evil.txt"  # basename 后不含路径
+    assert calls[0]["title"] == "evil"
+    assert calls[0]["file_type"] == "txt"

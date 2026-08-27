@@ -70,3 +70,10 @@ def test_four_tabs_present():
     src = _page_src()
     for tab in ("docs", "faqs", "images", "settings"):
         assert 'data-tab="' + tab + '"' in src
+
+
+def test_edit_state_chunk_method_disabled():
+    """编辑态禁用分块方式下拉，并展示「创建时确定」提示"""
+    src = _page_src()
+    assert "docChunkMethod').disabled" in src, "编辑态应禁用分块方式下拉"
+    assert "创建时确定" in src, "应有「创建时确定」提示文案"

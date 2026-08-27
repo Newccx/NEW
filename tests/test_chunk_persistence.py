@@ -103,6 +103,87 @@ def test_create_document_parent_child_inserts_parent_chunk_index(monkeypatch):
 
 
 # ============================================================
+# update_document / reindex_document：重切块沿用存库 chunk_size
+# ============================================================
+
+def test_update_document_uses_stored_chunk_size(monkeypatch):
+    """编辑正文重切块时应读存库 chunk_size，而非 settings 默认"""
+    captured = {}
+
+    async def fake_read(sql, params=None):
+        return [{"id": 5, "title": "标题", "category": "分类", "content": "旧正文",
+                 "chunk_size": 300, "chunk_method": "paragraph"}]
+
+    def fake_build(content, chunk_size, chunk_method):
+        captured["chunk_size"] = chunk_size
+        captured["chunk_method"] = chunk_method
+        return []
+
+    async def fake_write(sql, params=None):
+        return 1
+
+    async def fake_insert(sql, params):
+        return 1
+
+    async def fake_delete_milvus(filter_expr):
+        return None
+
+    async def fake_index(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+    monkeypatch.setattr(knowledge_service, "_build_chunk_rows", fake_build)
+    monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
+    monkeypatch.setattr(knowledge_service, "_insert_get_id", fake_insert)
+    monkeypatch.setattr(knowledge_service, "_delete_milvus_by_filter", fake_delete_milvus)
+    monkeypatch.setattr(knowledge_service, "_index_doc_chunks", fake_index)
+
+    asyncio.run(knowledge_service.update_document(1, 1, 5, content="新正文"))
+
+    assert captured["chunk_size"] == 300, "update_document 应传入存库 chunk_size=300"
+    assert captured["chunk_method"] == "paragraph"
+
+
+def test_reindex_document_uses_stored_chunk_size(monkeypatch):
+    """重索引重切块时应读存库 chunk_size，而非 settings 默认"""
+    captured = {}
+
+    async def fake_read(sql, params=None):
+        return [{"id": 5, "title": "标题", "category": "分类", "content": "正文内容",
+                 "chunk_size": 300, "chunk_method": "fixed"}]
+
+    def fake_build(content, chunk_size, chunk_method):
+        captured["chunk_size"] = chunk_size
+        captured["chunk_method"] = chunk_method
+        return [{"chunk_index": 0, "parent_chunk_index": -1, "content": "x", "to_index": True}]
+
+    async def fake_write(sql, params=None):
+        return 1
+
+    async def fake_insert(sql, params):
+        return 1
+
+    async def fake_delete_milvus(filter_expr):
+        return None
+
+    async def fake_index(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(knowledge_service, "_execute_read", fake_read)
+    monkeypatch.setattr(knowledge_service, "_build_chunk_rows", fake_build)
+    monkeypatch.setattr(knowledge_service, "_execute_write", fake_write)
+    monkeypatch.setattr(knowledge_service, "_insert_get_id", fake_insert)
+    monkeypatch.setattr(knowledge_service, "_delete_milvus_by_filter", fake_delete_milvus)
+    monkeypatch.setattr(knowledge_service, "_index_doc_chunks", fake_index)
+
+    result = asyncio.run(knowledge_service.reindex_document(1, 1, 5))
+
+    assert result is True
+    assert captured["chunk_size"] == 300, "reindex_document 应传入存库 chunk_size=300"
+    assert captured["chunk_method"] == "fixed"
+
+
+# ============================================================
 # _index_doc_chunks：只对 to_index=True 的块向量化
 # ============================================================
 

@@ -724,7 +724,8 @@ async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, c
         await _delete_milvus_by_filter(f"tenant_id == {tenant_id} and kb_id == {kb_id} and source_type == 'doc' and source_id == {doc_id}")
         await _execute_write("DELETE FROM knowledge_chunks WHERE tenant_id = :tid AND kb_id = :kid AND doc_id = :doc_id", params)
         chunk_method = doc.get("chunk_method") or "paragraph"
-        chunks = _build_chunk_rows(content, settings.knowledge_chunk_size, chunk_method)
+        chunk_size = doc.get("chunk_size") or settings.knowledge_chunk_size
+        chunks = _build_chunk_rows(content, chunk_size, chunk_method)
         for c in chunks:
             await _insert_get_id(
                 """
@@ -768,7 +769,8 @@ async def reindex_document(tenant_id: int, kb_id: int, doc_id: int) -> bool:
     if doc is None:
         return False
     chunk_method = doc.get("chunk_method") or "paragraph"
-    chunks = _build_chunk_rows(doc.get("content") or "", settings.knowledge_chunk_size, chunk_method)
+    chunk_size = doc.get("chunk_size") or settings.knowledge_chunk_size
+    chunks = _build_chunk_rows(doc.get("content") or "", chunk_size, chunk_method)
     if not chunks:
         await _execute_write(
             "UPDATE knowledge_documents SET index_status = 'failed', index_error = '正文为空' WHERE id = :doc_id AND tenant_id = :tid",
