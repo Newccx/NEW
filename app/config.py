@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     embedding_api_key: str = ""  # 嵌入 API 密钥，来源：env EMBEDDING_API_KEY
     embedding_model: str = "BAAI/bge-m3"  # 嵌入模型名称（非敏感，默认 bge-m3）
 
+    # Rerank 精排配置（从环境变量读取；未配置时检索自动降级为 Milvus 距离排序）
+    rerank_api_url: str = ""  # rerank 模型 API，来源：env RERANK_API_URL
+    rerank_api_key: str = ""  # rerank API 密钥，来源：env RERANK_API_KEY（可复用 embedding key）
+    rerank_model: str = ""    # rerank 模型名，如 BAAI/bge-reranker-v2-m3
+
     # 知识库管理配置（多租户知识库：MySQL 事实源 + Milvus 向量 + Redis 热点 FAQ）
     knowledge_milvus_collection: str = "knowledge_base_v2"  # 新向量集合（带 tenant_id/kb_id/is_active）
     knowledge_chunk_size: int = 500  # 文档切块目标长度（字）
