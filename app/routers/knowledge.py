@@ -77,6 +77,15 @@ class SearchBody(BaseModel):
     top_k: int = 5
 
 
+class FolderCreate(BaseModel):
+    name: str
+    parent_id: int = 0
+
+
+class FolderUpdate(BaseModel):
+    name: str
+
+
 # ─────────────────────── 知识库 ───────────────────────
 
 
@@ -294,6 +303,46 @@ async def delete_faq(kb_id: int, faq_id: int, user_info: dict = Depends(require_
     if not ok:
         raise HTTPException(status_code=404, detail="FAQ 不存在")
     return {"status": "ok", "message": "FAQ 已删除"}
+
+
+# ─────────────────────── 文件夹 ───────────────────────
+
+
+@router.get("/bases/{kb_id}/folders")
+async def list_folders(kb_id: int, user_info: dict = Depends(require_knowledge_admin)):
+    folders = await knowledge_service.list_folders(user_info["tenant_id"], kb_id)
+    return {"status": "ok", "folders": folders}
+
+
+@router.post("/bases/{kb_id}/folders")
+async def create_folder(kb_id: int, body: FolderCreate, user_info: dict = Depends(require_knowledge_admin)):
+    try:
+        result = await knowledge_service.create_folder(
+            user_info["tenant_id"], kb_id, body.name, body.parent_id, created_by=user_info.get("user_id")
+        )
+        return {"status": "ok", **result}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.put("/bases/{kb_id}/folders/{folder_id}")
+async def update_folder(kb_id: int, folder_id: int, body: FolderUpdate,
+                        user_info: dict = Depends(require_knowledge_admin)):
+    try:
+        ok = await knowledge_service.update_folder(user_info["tenant_id"], kb_id, folder_id, body.name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not ok:
+        raise HTTPException(status_code=404, detail="文件夹不存在")
+    return {"status": "ok", "message": "文件夹已更新"}
+
+
+@router.delete("/bases/{kb_id}/folders/{folder_id}")
+async def delete_folder(kb_id: int, folder_id: int, user_info: dict = Depends(require_knowledge_admin)):
+    result = await knowledge_service.delete_folder(user_info["tenant_id"], kb_id, folder_id)
+    if not result["deleted"]:
+        raise HTTPException(status_code=400, detail=result["reason"])
+    return {"status": "ok", "message": "文件夹已删除"}
 
 
 # ─────────────────────── 分类 / 检索 ───────────────────────
