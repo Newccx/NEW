@@ -833,11 +833,11 @@ async def execute_plan_node(state: AgentState) -> dict:
         try:
             status = result.get("status")
             if status == "ok":
-                await runtime._update_step_status(step_id, RuntimeStepStatus.SUCCEEDED, output_result=result)
+                await runtime._update_step_status(task_id, step_id, RuntimeStepStatus.SUCCEEDED, output_result=result)
             elif status == "waiting_confirm":
-                await runtime._update_step_status(step_id, RuntimeStepStatus.WAITING_CONFIRM)
+                await runtime._update_step_status(task_id, step_id, RuntimeStepStatus.WAITING_CONFIRM)
             else:
-                await runtime._update_step_status(step_id, RuntimeStepStatus.FAILED, last_error=result.get("message", ""))
+                await runtime._update_step_status(task_id, step_id, RuntimeStepStatus.FAILED, last_error=result.get("message", ""))
         except Exception as e:
             logger.warning(f"步骤状态落库失败（非致命）: {e}")
 
