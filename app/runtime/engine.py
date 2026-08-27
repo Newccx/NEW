@@ -21,6 +21,11 @@ from app.db.session import get_session
 logger = logging.getLogger(__name__)
 
 
+def step_storage_key(task_id: str, step_id: str) -> tuple[str, str]:
+    """返回步骤的持久化身份，逻辑步骤 ID 仅在所属任务内唯一。"""
+    return task_id, step_id
+
+
 class StepStatus(str, Enum):
     """步骤状态"""
     PENDING = "pending"
@@ -207,7 +212,7 @@ class RuntimeEngine:
 
                 # 需要人工确认且尚未执行：执行前挂起，等待外部确认接口
                 if step.need_confirm and step.status == StepStatus.PENDING:
-                    await self._update_step_status(step.step_id, StepStatus.WAITING_CONFIRM)
+                    await self._update_step_status(task_id, step.step_id, StepStatus.WAITING_CONFIRM)
                     await self._update_task_status(task_id, TaskStatus.WAITING_CONFIRM)
                     return {
                         "status": "waiting_confirm",
@@ -217,7 +222,7 @@ class RuntimeEngine:
                     }
 
                 # 更新步骤状态为 running
-                await self._update_step_status(step.step_id, StepStatus.RUNNING)
+                await self._update_step_status(task_id, step.step_id, StepStatus.RUNNING)
 
                 # 执行工具，失败按 retry_count 重试
                 handler = self._tool_registry.get(step.tool_name)
@@ -232,6 +237,7 @@ class RuntimeEngine:
 
                             # 更新步骤状态为 succeeded
                             await self._update_step_status(
+                                task_id,
                                 step.step_id,
                                 StepStatus.SUCCEEDED,
                                 output_result=result,
@@ -247,6 +253,7 @@ class RuntimeEngine:
                 # 重试耗尽仍失败，标记失败
                 if last_error is not None:
                     await self._update_step_status(
+                        task_id,
                         step.step_id,
                         StepStatus.FAILED,
                         last_error=last_error,
@@ -278,10 +285,11 @@ class RuntimeEngine:
         Returns:
             dict: 继续执行结果
         """
+        task_id, step_id = step_storage_key(task_id, step_id)
         async for session in get_session():
             result = await session.execute(
-                text("SELECT task_id, status FROM task_steps WHERE step_id = :step_id"),
-                {"step_id": step_id},
+                text("SELECT task_id, status FROM task_steps WHERE task_id = :task_id AND step_id = :step_id"),
+                {"task_id": task_id, "step_id": step_id},
             )
             row = result.fetchone()
 
@@ -299,13 +307,14 @@ class RuntimeEngine:
                     UPDATE task_steps
                     SET status = :status, confirmed_by = :confirmed_by,
                         confirmed_at = :confirmed_at, updated_at = :updated_at
-                    WHERE step_id = :step_id
+                    WHERE task_id = :task_id AND step_id = :step_id
                 """),
                 {
                     "status": StepStatus.RUNNING.value,
                     "confirmed_by": confirmed_user,
                     "confirmed_at": datetime.now(),
                     "updated_at": datetime.now(),
+                    "task_id": task_id,
                     "step_id": step_id,
                 },
             )
@@ -321,9 +330,10 @@ class RuntimeEngine:
 
         async for session in get_session():
             for dep_step_id in step.depends_on:
+                dependency_task_id, dependency_step_id = step_storage_key(task_id, dep_step_id)
                 result = await session.execute(
-                    text("SELECT status FROM task_steps WHERE step_id = :step_id"),
-                    {"step_id": dep_step_id},
+                    text("SELECT status FROM task_steps WHERE task_id = :task_id AND step_id = :step_id"),
+                    {"task_id": dependency_task_id, "step_id": dependency_step_id},
                 )
                 row = result.fetchone()
                 if not row or row[0] != StepStatus.SUCCEEDED.value:
@@ -369,16 +379,19 @@ class RuntimeEngine:
 
     async def _update_step_status(
         self,
+        task_id: str,
         step_id: str,
         status: StepStatus,
         output_result: dict = None,
         last_error: str = None,
     ):
         """更新步骤状态"""
+        task_id, step_id = step_storage_key(task_id, step_id)
         async for session in get_session():
             update_fields = {
                 "status": status.value,
                 "updated_at": datetime.now(),
+                "task_id": task_id,
                 "step_id": step_id,
             }
 
@@ -386,7 +399,7 @@ class RuntimeEngine:
                 await session.execute(
                     text("""
                         UPDATE task_steps SET status = :status, output_result = :output_result, updated_at = :updated_at
-                        WHERE step_id = :step_id
+                        WHERE task_id = :task_id AND step_id = :step_id
                     """),
                     {**update_fields, "output_result": json.dumps(output_result)},
                 )
@@ -394,13 +407,13 @@ class RuntimeEngine:
                 await session.execute(
                     text("""
                         UPDATE task_steps SET status = :status, last_error = :last_error, updated_at = :updated_at
-                        WHERE step_id = :step_id
+                        WHERE task_id = :task_id AND step_id = :step_id
                     """),
                     {**update_fields, "last_error": last_error},
                 )
             else:
                 await session.execute(
-                    text("UPDATE task_steps SET status = :status, updated_at = :updated_at WHERE step_id = :step_id"),
+                    text("UPDATE task_steps SET status = :status, updated_at = :updated_at WHERE task_id = :task_id AND step_id = :step_id"),
                     update_fields,
                 )
 

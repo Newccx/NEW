@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 -- 4. 任务步骤表
 CREATE TABLE IF NOT EXISTS task_steps (
-    step_id VARCHAR(36) PRIMARY KEY COMMENT '步骤ID',
+    step_id VARCHAR(36) NOT NULL COMMENT '任务内步骤ID',
     task_id VARCHAR(36) NOT NULL COMMENT '任务ID',
     step_index INT NOT NULL COMMENT '步骤序号',
     depends_on JSON COMMENT '依赖的step_id数组',
@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS task_steps (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     INDEX idx_task (task_id),
     INDEX idx_status (status),
-    INDEX idx_idempotency (idempotency_key)
+    INDEX idx_idempotency (idempotency_key),
+    PRIMARY KEY (task_id, step_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='任务步骤表';
 
 -- 5. 幂等记录表
