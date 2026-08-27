@@ -64,3 +64,26 @@ async def upsert_profile(tenant_id: int, user_id: int, department: str | None = 
     params = {"tenant_id": tenant_id, "user_id": user_id, **updates}
     await _execute_write(sql, params)
     return {"status": "ok"}
+
+
+async def sync_from_login(tenant_id: int, user_id: int, dept_id=None,
+                          roles: list[str] | None = None) -> None:
+    """ERP 登录时同步用户画像：部门（dept_id → 名称）+ 角色（roles[0]）。
+
+    失败静默降级，绝不中断登录主链路。department 查 sys_dept 失败时退回 dept_id 字符串。
+    """
+    try:
+        department = ""
+        if dept_id:
+            try:
+                rows = await _execute_read(
+                    "SELECT name FROM sys_dept WHERE id = :did LIMIT 1", {"did": dept_id},
+                )
+                department = rows[0]["name"] if rows else str(dept_id)
+            except Exception:
+                department = str(dept_id)
+        role_name = (roles or [""])[0] or ""
+        if department or role_name:
+            await upsert_profile(tenant_id, user_id, department=department, role_name=role_name)
+    except Exception as e:
+        logger.warning(f"用户画像同步失败（user={user_id}）: {e}")

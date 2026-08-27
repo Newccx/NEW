@@ -49,6 +49,16 @@ async def login(body: LoginRequest):
         "product_ids": permissions.get("product_ids", []),
     }
 
+    # 同步用户画像（ERP 登录带出部门/角色；失败静默降级，不影响登录）
+    try:
+        from app.services import user_profile_service
+        await user_profile_service.sync_from_login(
+            user_info["tenant_id"], user_id,
+            dept_id=user.get("dept_id"), roles=roles,
+        )
+    except Exception:
+        pass
+
     # 签发 JWT
     token = create_access_token(user_info)
 
