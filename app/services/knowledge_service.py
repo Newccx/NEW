@@ -736,6 +736,77 @@ async def delete_faq(tenant_id: int, kb_id: int, faq_id: int) -> bool:
     return affected > 0
 
 
+# ─────────────────────── 文件夹 ───────────────────────
+
+
+async def list_folders(tenant_id: int, kb_id: int) -> list[dict]:
+    """返回该知识库全部文件夹（平铺列表，前端据此组装树）。"""
+    rows = await _execute_read(
+        "SELECT id, parent_id, name, sort_order, created_at FROM knowledge_folders "
+        "WHERE tenant_id = :tid AND kb_id = :kid ORDER BY parent_id, sort_order, id",
+        {"tid": tenant_id, "kid": kb_id},
+    )
+    return rows
+
+
+async def create_folder(tenant_id: int, kb_id: int, name: str, parent_id: int = 0, created_by=None) -> dict:
+    """创建文件夹。name 不能为空；parent_id 非 0 时父文件夹必须存在且同属该知识库。"""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("文件夹名称不能为空")
+    if parent_id:
+        parent = await _execute_read(
+            "SELECT id FROM knowledge_folders WHERE tenant_id = :tid AND kb_id = :kid AND id = :pid LIMIT 1",
+            {"tid": tenant_id, "kid": kb_id, "pid": parent_id},
+        )
+        if not parent:
+            raise ValueError("父文件夹不存在")
+    folder_id = await _insert_get_id(
+        "INSERT INTO knowledge_folders (tenant_id, kb_id, parent_id, name, created_by) "
+        "VALUES (:tid, :kid, :pid, :name, :created_by)",
+        {"tid": tenant_id, "kid": kb_id, "pid": parent_id, "name": name, "created_by": created_by},
+    )
+    return {"folder_id": folder_id}
+
+
+async def update_folder(tenant_id: int, kb_id: int, folder_id: int, name=None) -> bool:
+    """重命名文件夹。"""
+    if not name or not name.strip():
+        raise ValueError("文件夹名称不能为空")
+    affected = await _execute_write(
+        "UPDATE knowledge_folders SET name = :name WHERE tenant_id = :tid AND kb_id = :kid AND id = :fid",
+        {"name": name.strip(), "tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    return affected > 0
+
+
+async def delete_folder(tenant_id: int, kb_id: int, folder_id: int) -> dict:
+    """删除文件夹：仅当无子文件夹且无文档/FAQ 时允许。返回 {deleted, reason}。"""
+    children = await _execute_read(
+        "SELECT id FROM knowledge_folders WHERE tenant_id = :tid AND kb_id = :kid AND parent_id = :fid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    if children:
+        return {"deleted": False, "reason": "存在子文件夹，请先删除子文件夹"}
+    doc = await _execute_read(
+        "SELECT id FROM knowledge_documents WHERE tenant_id = :tid AND kb_id = :kid AND folder_id = :fid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    if doc:
+        return {"deleted": False, "reason": "文件夹下存在文档，请先移出"}
+    faq = await _execute_read(
+        "SELECT id FROM faq_pairs WHERE tenant_id = :tid AND kb_id = :kid AND folder_id = :fid LIMIT 1",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    if faq:
+        return {"deleted": False, "reason": "文件夹下存在 FAQ，请先移出"}
+    affected = await _execute_write(
+        "DELETE FROM knowledge_folders WHERE tenant_id = :tid AND kb_id = :kid AND id = :fid",
+        {"tid": tenant_id, "kid": kb_id, "fid": folder_id},
+    )
+    return {"deleted": affected > 0, "reason": ""}
+
+
 # ─────────────────────── 分类 ───────────────────────
 
 
