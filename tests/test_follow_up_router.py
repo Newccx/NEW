@@ -44,6 +44,11 @@ class TestIsFollowUp:
 
 
 class TestShouldReuseResult:
+    @pytest.mark.parametrize("user_input", ["采购订单", "销售订单"])
+    def test_explicit_order_type_does_not_reuse_inventory_result(self, user_input, context_with_result):
+        """明确业务对象即使很短，也必须作为新请求处理。"""
+        assert should_reuse_result(user_input, context_with_result) is False
+
     def test_new_city_forces_requery(self, context_with_result):
         """测试"北京呢？"触发重新查询（换了地名）"""
         assert should_reuse_result("北京呢？", context_with_result) is False

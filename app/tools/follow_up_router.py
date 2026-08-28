@@ -82,16 +82,11 @@ def is_follow_up(user_input: str, context: dict) -> bool:
     if any(signal in user_input for signal in NEW_QUERY_SIGNALS):
         return False
 
-    # 追问通常是短句（≤12字），或含引用词
-    # 阈值从 20 降到 12：太长大概率是新查询而非追问
-    if len(user_input) <= 12:
-        return True
-
-    # 包含引用上次查询的词
-    if any(marker in user_input for marker in REFER_BACK_MARKERS):
-        return True
-
-    return False
+    # 不再以输入长度判断追问：业务对象本身可能是短词，例如“采购订单”。
+    # 只有明确引用上次结果、修改已知条件，或要求汇总已有结果时，才进入复用判断。
+    return any(marker in user_input for marker in REFER_BACK_MARKERS) or any(
+        marker in user_input for marker in CHANGED_CONDITION_MARKERS
+    ) or any(marker in user_input for marker in LOOKUP_MODIFIERS)
 
 
 def should_reuse_result(user_input: str, context: dict) -> bool:
@@ -120,8 +115,8 @@ def should_reuse_result(user_input: str, context: dict) -> bool:
     ):
         return True
 
-    # 默认：只有明确引用上次且无新条件的短句才复用
-    return len(user_input) <= 6
+    # 没有明确的结果查看语义时，不复用上次结果。
+    return False
 
 
 def compose_reuse_reply(user_input: str, context: dict) -> dict:

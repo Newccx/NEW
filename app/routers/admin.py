@@ -94,7 +94,7 @@ async def admin_index():
 
             async function loadAgents() {
                 try {
-                    const res = await fetch(`${BASE}/admin/agents`);
+                    const res = await fetch(`${BASE}/admin/llm-agents`);
                     const data = await res.json();
                     const list = document.getElementById('agents-list');
                     const stats = document.getElementById('agents-stats');
@@ -249,7 +249,7 @@ _prompt_templates = {
 }
 
 
-@router.get("/admin/agents")
+@router.get("/admin/llm-agents")
 async def list_agents():
     """获取所有 Agent 列表"""
     return {
@@ -258,7 +258,7 @@ async def list_agents():
     }
 
 
-@router.get("/admin/agents/{agent_name}")
+@router.get("/admin/llm-agents/{agent_name}")
 async def get_agent(agent_name: str):
     """获取 Agent 配置"""
     if agent_name not in _agent_configs:
@@ -270,7 +270,7 @@ async def get_agent(agent_name: str):
     }
 
 
-@router.put("/admin/agents/{agent_name}")
+@router.put("/admin/llm-agents/{agent_name}")
 async def update_agent(agent_name: str, config: AgentConfig):
     """更新 Agent 配置"""
     _agent_configs[agent_name] = config.model_dump()

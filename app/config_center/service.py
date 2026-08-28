@@ -29,6 +29,11 @@ from app.security.crypto import config_crypto, is_sensitive_field
 from app.security.data_masking import data_masking
 from app.security.audit import audit_logger
 from app.security.tracing import get_trace_id
+from app.services.agent_registry import (
+    AgentNotFoundError,
+    agent_registry_service,
+)
+from shared.a2a.protocol import AgentCard
 
 logger = logging.getLogger(__name__)
 
@@ -623,6 +628,28 @@ class ConfigService:
             await session.commit()
         config_cache.invalidate("rate_limit")
         return {"status": "ok", "message": f"限流配额 {scope_type}:{scope_id} 已删除"}
+
+    # ---------- A2A Agent Registry（facade：委托给 AgentRegistryService） ----------
+
+    async def get_agent_registry(self, status_filter: Optional[str] = None) -> list[dict]:
+        """列出已注册的 agent（含派生状态）。"""
+        return await agent_registry_service.list_agents(status_filter=status_filter)
+
+    async def get_agent(self, agent_id: str) -> Optional[dict]:
+        """查询单个 agent。"""
+        return await agent_registry_service.get(agent_id)
+
+    async def register_agent(self, card: AgentCard) -> dict:
+        """注册或更新 agent。"""
+        return await agent_registry_service.register(card)
+
+    async def heartbeat_agent(self, agent_id: str) -> bool:
+        """续期 agent 心跳。"""
+        return await agent_registry_service.heartbeat(agent_id)
+
+    async def unregister_agent(self, agent_id: str) -> bool:
+        """下架 agent（status → inactive）。"""
+        return await agent_registry_service.unregister(agent_id)
 
     # ---------- 审计 ----------
 

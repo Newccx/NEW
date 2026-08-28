@@ -84,9 +84,9 @@ def test_route_by_intent_weather():
     assert langgraph_flow.route_by_intent(state) == "weather_node"
 
 
-def test_route_by_intent_unknown_defaults_data():
+def test_route_by_intent_unknown_defaults_need_input():
     state = {"intent": "unknown"}
-    assert langgraph_flow.route_by_intent(state) == "data_node"
+    assert langgraph_flow.route_by_intent(state) == "need_input_node"
 
 
 def test_should_skip_after_security():

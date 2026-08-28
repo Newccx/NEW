@@ -11,16 +11,20 @@
 """
 
 import logging
+import os
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from app.config_center.service import config_service
-from app.gateway.auth import require_admin
+from app.gateway.auth import _get_jwt_secret, require_admin
 from app.security.data_masking import data_masking
 from app.security.crypto import config_crypto
+from app.services.agent_registry import AgentNotFoundError
+from shared.a2a.protocol import AgentCard
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -93,6 +97,74 @@ async def get_admin_context(user_info: dict = Depends(require_admin)) -> dict:
     }
 
 
+async def get_agent_or_admin_context(request: Request) -> dict:
+    """解析操作人上下文：同时接受 admin token 或 A2A agent token。
+
+    设计原则：
+    - Agent 自注册是 A2A 协议层操作，不应要求 super_admin
+    - 但 admin 仍能通过 admin token 测试/手工注册
+    - 优先尝试 A2A_JWT_SECRET（agent token，claim a2a_agent=true）；
+      失败再尝试 JWT_SECRET_KEY（admin token，claim is_super_admin=true）
+
+    Returns:
+        {"user_id": ..., "tenant_id": ..., "roles": [...], "auth_kind": "a2a"|"admin"}
+    """
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail={"status": "error", "message": "缺少认证 token", "error_code": "UNAUTHORIZED"},
+        )
+    token = auth.split(" ", 1)[1].strip()
+
+    # 1) 优先 A2A agent token（用 A2A_JWT_SECRET 解码，回退 JWT_SECRET_KEY）
+    #    agent-zs 容器只有 JWT_SECRET_KEY；worker 的 A2A_JWT_SECRET 也等于 JWT_SECRET_KEY
+    a2a_secret = os.environ.get("A2A_JWT_SECRET", "").strip() or _get_jwt_secret()
+    if a2a_secret:
+        try:
+            payload = jwt.decode(token, a2a_secret, algorithms=["HS256"])
+            if payload.get("a2a_agent"):
+                return {
+                    "user_id": f"a2a:{payload.get('sub', 'agent')}",
+                    "tenant_id": 1,
+                    "roles": ["a2a_agent"],
+                    "auth_kind": "a2a",
+                    "agent_sub": payload.get("sub"),
+                }
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(
+                status_code=401,
+                detail={"status": "error", "message": "A2A token 已过期", "error_code": "UNAUTHORIZED"},
+            )
+        except jwt.InvalidTokenError:
+            pass  # 落到 admin token 分支
+
+    # 2) admin token（用 JWT_SECRET_KEY 解码）
+    try:
+        payload = jwt.decode(token, _get_jwt_secret(), algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=401,
+            detail={"status": "error", "message": "Token 已过期", "error_code": "UNAUTHORIZED"},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail={"status": "error", "message": "Token 无效", "error_code": "UNAUTHORIZED"},
+        )
+    if not payload.get("is_super_admin"):
+        raise HTTPException(
+            status_code=403,
+            detail={"status": "error", "message": "需要管理员权限或 A2A agent 凭证", "error_code": "FORBIDDEN"},
+        )
+    return {
+        "user_id": payload.get("user_id"),
+        "tenant_id": payload.get("tenant_id", 1),
+        "roles": payload.get("roles", []),
+        "auth_kind": "admin",
+    }
+
+
 # ─────────────────────────── 页面 ───────────────────────────
 
 @router.get("/admin/config", response_class=HTMLResponse)
@@ -109,6 +181,68 @@ async def get_audit_logs_endpoint(action: str = "", limit: int = 100, user_info:
     from app.security.audit import audit_logger
     logs = await audit_logger.get_audit_logs(action=action or None, limit=limit)
     return {"status": "ok", "data": logs}
+
+
+# ──────────────────────── Tab7 A2A Agent Registry ────────────────────────
+
+@router.get("/admin/agents")
+async def list_agents(status: Optional[str] = None, ctx: dict = Depends(get_agent_or_admin_context)):
+    """列出已注册的 agent（含派生状态 active/stale/inactive）。
+
+    Query:
+        status: active / stale / inactive / all（默认 all）
+
+    鉴权：接受 admin token 或 A2A agent token（ota-coordinator 读取用）。
+    """
+    items = await config_service.get_agent_registry(status_filter=status)
+    return {"status": "ok", "data": items}
+
+
+@router.get("/admin/agents/{agent_id}")
+async def get_agent(agent_id: str, ctx: dict = Depends(get_agent_or_admin_context)):
+    """查询单个 agent 详情（admin 或 A2A agent 读取）。"""
+    item = await config_service.get_agent(agent_id)
+    if not item:
+        return {"status": "error", "message": f"agent {agent_id} 未注册"}
+    return {"status": "ok", "data": item}
+
+
+@router.post("/admin/agents/register")
+async def register_agent(card: AgentCard, ctx: dict = Depends(get_agent_or_admin_context)):
+    """注册或更新 agent（admin 或 A2A agent 服务启动时调用）。"""
+    before = await config_service.get_agent(card.agent_id)
+    after = await config_service.register_agent(card)
+    await config_service.audit(
+        "config.agent_registry.register", ctx,
+        before or {}, {"agent_id": card.agent_id, "url": card.url},
+        risk_level="medium",
+    )
+    return {"status": "ok", "data": after}
+
+
+@router.post("/admin/agents/{agent_id}/heartbeat")
+async def heartbeat_agent(agent_id: str, ctx: dict = Depends(get_agent_or_admin_context)):
+    """续期 agent 心跳（admin 或 A2A agent 周期调用）。"""
+    try:
+        await config_service.heartbeat_agent(agent_id)
+    except AgentNotFoundError:
+        return {"status": "error", "message": f"agent {agent_id} 未注册"}
+    return {"status": "ok", "message": "心跳已续期"}
+
+
+@router.delete("/admin/agents/{agent_id}")
+async def unregister_agent(agent_id: str, ctx: dict = Depends(get_admin_context)):
+    """下架 agent（status → inactive，保留 MySQL 行用于审计）。"""
+    before = await config_service.get_agent(agent_id)
+    if not before:
+        return {"status": "error", "message": f"agent {agent_id} 未注册"}
+    ok = await config_service.unregister_agent(agent_id)
+    await config_service.audit(
+        "config.agent_registry.unregister", ctx,
+        before, {"agent_id": agent_id, "status": "inactive"},
+        risk_level="medium",
+    )
+    return {"status": "ok" if ok else "error", "message": f"agent {agent_id} 已下架"}
 
 
 # ─────────────────────────── Tab1 模型与路由 ───────────────────────────
