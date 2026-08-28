@@ -265,7 +265,7 @@ async def index():
             --green: #20a99a;
             --amber: #e5a13d;
             --red: #f47d72;
-            --drawer-width: 292px;
+            --drawer-width: 240px;
             --shadow: none;
         }
         body { background: #fff; }
@@ -281,15 +281,17 @@ async def index():
             backdrop-filter: none;
         }
         .drawer-collapsed .sidebar { transform: translateX(-100%); opacity: 0; }
-        .sidebar-header { padding: 28px 32px 18px; border-bottom: 0; }
-        .drawer-heading { flex-direction: column; align-items: flex-start; gap: 22px; margin-bottom: 0; }
+        .sidebar-header { padding: 28px 28px 18px; border-bottom: 0; }
+        .drawer-heading { flex-direction: column; align-items: flex-start; gap: 18px; margin-bottom: 0; }
         .brand-mark { display: none; }
-        .drawer-name { font-size: 20px; font-weight: 750; letter-spacing: -.04em; }
+        .drawer-name { font-size: 18px; font-weight: 750; letter-spacing: -.04em; }
         .drawer-name small { display: none; }
         .drawer-toggle { width: 24px; height: 24px; }
         .drawer-toggle svg { width: 26px; height: 26px; }
         .new-chat-btn, #sessionSearch, #taskTabs, #taskSearch, .task-add { display: none; }
-        .drawer-title-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .drawer-title-row { width: 100%; display: flex; align-items: center; gap: 10px; }
+        .manage-sessions-btn { margin-left: auto; padding: 0; color: var(--muted); background: transparent; font-size: 12px; font-weight: 650; }
+        .manage-sessions-btn:hover, .manage-sessions-btn.active { color: var(--blue); }
         .new-chat-btn { width: 30px; height: 30px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; color: var(--blue); background: rgba(47,107,255,.07); border: 1px solid rgba(47,107,255,.2); border-radius: 50%; box-shadow: none; }
         .new-chat-btn:hover, .new-chat-btn:focus-visible { color: #fff; background: var(--blue); border-color: var(--blue); outline: 0; }
         .new-chat-btn svg { width: 16px; height: 16px; }
@@ -297,14 +299,18 @@ async def index():
         .search, .task-input { background: transparent; border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 0; }
         .search { margin: 0 32px 12px; width: calc(100% - 64px); padding: 10px 0; }
         .search:focus, .task-input:focus { border-color: var(--blue); box-shadow: none; }
-        .session-list { flex: 1 1 60%; padding: 4px 32px 16px; }
+        .session-list { flex: 1 1 60%; padding: 4px 28px 16px; }
         .session-group-head { padding: 14px 0 8px; color: var(--faint); border-bottom: 1px solid var(--line); font-size: 12px; }
         .session-group-head .caret { width: 12px; }
-        .session-item { margin: 0; padding: 14px 0 14px 12px; border: 0; border-left: 3px solid transparent; border-radius: 0; gap: 12px; align-items: baseline; }
+        .session-item { margin: 0; padding: 12px 0 12px 10px; border: 0; border-left: 3px solid transparent; border-radius: 0; gap: 8px; align-items: center; }
         .session-item:hover { background: transparent; border-right: 0; border-top: 0; border-bottom: 0; }
         .session-item.active { background: transparent; border-color: transparent; border-left-color: var(--blue); }
-        .session-title { font-size: 14px; font-weight: 650; }
-        .session-meta { margin-top: 5px; color: var(--faint); font-size: 11px; }
+        .session-title { font-size: 13px; font-weight: 650; }
+        .session-meta { display: none; }
+        .session-menu-btn { width: 24px; height: 24px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; color: var(--faint); background: transparent; border-radius: 6px; opacity: 0; transition: opacity .15s ease, color .15s ease, background .15s ease; }
+        .session-menu-btn svg { width: 16px; height: 16px; }
+        .session-item:hover .session-menu-btn, .session-item.active .session-menu-btn, .session-management .session-menu-btn { opacity: 1; }
+        .session-menu-btn:hover { color: var(--red); background: rgba(244,125,114,.08); }
         .icon-btn { border-radius: 0; }
         .task-panel { flex: 1 1 40%; padding: 20px 32px 24px; border-top: 1px solid var(--line-strong); }
         .task-head { padding: 0 0 12px; font-size: 20px; letter-spacing: -.03em; }
@@ -329,18 +335,23 @@ async def index():
         .chat-box { width: 100%; max-width: 760px; margin: 0; padding: 20px 0 42px; }
         .welcome { padding: 96px 20px; text-align: left; }
         .welcome h2 { font-size: 22px; font-weight: 650; }
-        .message { gap: 18px; margin-bottom: 48px; }
-        .avatar { width: 58px; height: auto; min-height: 24px; border-radius: 0; color: var(--text); background: transparent; font-size: 13px; font-weight: 700; justify-items: start; }
-        .user .avatar, .assistant .avatar { color: var(--text); background: transparent; border: 0; }
-        .msg-body { max-width: 760px; }
-        .content { padding: 0; border-radius: 0; line-height: 1.85; font-size: 15px; }
-        .user .content { color: var(--text); background: transparent; border: 0; }
-        .assistant .content { padding: 24px 0 0; border-top: 2px solid var(--blue); }
-        .message-meta { margin-top: 12px; color: var(--faint); }
-        .message-action:hover, .message-action.selected { color: var(--blue); background: transparent; }
+        .message { width: 100%; gap: 0; margin-bottom: 30px; }
+        .message.user { flex-direction: row; justify-content: flex-end; }
+        .avatar { display: none; }
+        .msg-body { width: fit-content; max-width: min(760px, 84%); align-items: flex-start; }
+        .user .msg-body { align-items: flex-end; }
+        .message-label { margin: 0 0 6px; color: var(--text); font-size: 13px; font-weight: 650; }
+        .user .message-label { color: var(--blue); text-align: right; }
+        .content { padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 12px; line-height: 1.72; font-size: 14px; }
+        .user .content { color: var(--text); background: #f4f8ff; border: 1px solid rgba(47,107,255,.56); }
+        .assistant .content { padding: 14px 16px; background: #fff; border: 1px solid var(--line-strong); }
+        .message-meta { min-height: 24px; margin-top: 6px; color: var(--faint); font-size: 11px; }
+        .user .message-meta { justify-content: flex-end; }
+        .message-action { width: 24px; height: 24px; border-radius: 6px; }
+        .message-action:hover, .message-action.selected { color: var(--blue); background: rgba(47,107,255,.08); }
         .typing { max-width: 760px; width: 100%; margin: 0 0 18px; padding: 0 0 8px; border: 0; border-radius: 0; color: var(--muted); background: transparent; }
-        .composer { max-width: 760px; width: 100%; margin: 0; gap: 12px; padding: 12px 0 0; background: #fff; border: 0; border-top: 1px solid var(--line-strong); border-radius: 0; box-shadow: none; }
-        .composer-input { padding: 8px 0; font-size: 16px; background: transparent; border: 0; }
+        .composer { max-width: 760px; width: 100%; margin: 0; gap: 12px; padding: 10px 14px; background: #fff; border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: none; }
+        .composer-input { padding: 8px 0; font-size: 14px; background: transparent; border: 0; }
         .composer-input:focus { border: 0; box-shadow: none; }
         .attach-btn, .send-btn { width: 34px; height: 34px; display: grid; place-items: center; flex: 0 0 auto; padding: 0; color: var(--blue); background: transparent; border: 0; border-radius: 0; box-shadow: none; }
         .attach-btn { color: var(--muted); }
@@ -383,7 +394,8 @@ async def index():
             <div class="drawer-heading">
                 <button class="icon-btn drawer-toggle" id="drawerToggle" type="button" aria-label="&#25910;&#36215;&#20391;&#36793;&#26639;" title="&#25910;&#36215;&#20391;&#36793;&#26639;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
                 <div class="drawer-title-row">
-                    <div class="drawer-name">&#23545;&#35805;</div>
+                    <div class="drawer-name">智能助手</div>
+                    <button class="manage-sessions-btn" id="manageSessionsBtn" type="button" aria-pressed="false">管理对话</button>
                     <button class="new-chat-btn" id="newChatBtn" type="button" aria-label="&#26032;&#24314;&#23545;&#35805;" title="&#26032;&#24314;&#23545;&#35805;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>&#26032;&#23545;&#35805;</span></button>
                 </div>
             </div>
@@ -425,7 +437,7 @@ async def index():
                 <button class="quick-btn" data-intent="create" data-q="&#21019;&#24314;&#37319;&#36141;&#35746;&#21333;">&#21019;&#24314;&#35746;&#21333;</button>
             </div>
             <div class="chat-box" id="chatBox">
-                <div class="welcome"><h2>&#27426;&#36814;&#20351;&#29992; Agent-Zs</h2><p>&#36755;&#20837;&#38382;&#39064;&#25110;&#36873;&#25321;&#24038;&#20391;&#21382;&#21490;&#23545;&#35805;&#24320;&#22987;&#12290;</p></div>
+                <div class="welcome"><h2>欢迎使用 智能助手</h2><p>&#36755;&#20837;&#38382;&#39064;&#25110;&#36873;&#25321;&#24038;&#20391;&#21382;&#21490;&#23545;&#35805;&#24320;&#22987;&#12290;</p></div>
             </div>
             <div class="typing" id="typing"><span class="typing-dots"><span></span><span></span><span></span></span><span id="typingLabel">AI &#27491;&#22312;&#29983;&#25104;</span></div>
             <div class="attachment-status" id="attachmentStatus" hidden><span class="attachment-name" id="attachmentName"></span><button class="attachment-clear" id="attachmentClear" type="button" aria-label="&#31227;&#38500;&#38468;&#20214;" title="&#31227;&#38500;&#38468;&#20214;">&times;</button></div>
@@ -552,18 +564,15 @@ async def index():
             const paths = {
                 copy: '<rect x="9" y="9" width="10" height="10" rx="2"></rect><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"></path>',
                 up: '<path d="M7 10v10M7 10 11 3a2 2 0 0 1 3.7 1.4L14 8h5a2 2 0 0 1 2 2l-1 7a3 3 0 0 1-3 3H7"></path><path d="M3 10h4v10H3z"></path>',
-                down: '<path d="M7 14V4M7 14 11 21a2 2 0 0 0 3.7-1.4L14 16h5a2 2 0 0 0 2-2l-1-7a3 3 0 0 0-3-3H7"></path><path d="M3 14h4V4H3z"></path>'
+                down: '<path d="M7 14V4M7 14 11 21a2 2 0 0 0 3.7-1.4L14 16h5a2 2 0 0 0 2-2l-1-7a3 3 0 0 0-3-3H7"></path><path d="M3 14h4V4H3z"></path>',
+                more: '<circle cx="12" cy="5" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"></circle><circle cx="12" cy="19" r="1.3" fill="currentColor" stroke="none"></circle>'
             };
             return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[name] || '') + '</svg>';
         }
         function formatMessageTime(value) {
             const date = value ? new Date(value) : new Date();
             if (Number.isNaN(date.getTime())) return '刚刚';
-            const now = new Date();
-            const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-            const time = pad2(date.getHours()) + ':' + pad2(date.getMinutes());
-            if (sameDay) return '今天 ' + time;
-            return pad2(date.getMonth() + 1) + '月' + pad2(date.getDate()) + '日 ' + time;
+            return pad2(date.getHours()) + ':' + pad2(date.getMinutes());
         }
         function generateSessionId() {
             return 'web-' + Date.now() + '-' + Math.random().toString(36).slice(2, 11);
@@ -786,7 +795,7 @@ async def index():
                 ? '<button class="message-action" type="button" data-feedback="up" aria-label="\u70b9\u8d5e" title="\u70b9\u8d5e">' + svgIcon('up') + '</button><button class="message-action" type="button" data-feedback="down" aria-label="\u8e29" title="\u8e29">' + svgIcon('down') + '</button>'
                 : '';
             const copy = rawText ? '<button class="message-action copy-btn" type="button" aria-label="\u590d\u5236" title="\u590d\u5236">' + svgIcon('copy') + '</button>' : '';
-            div.innerHTML = '<div class="avatar">' + (role === 'user' ? '\u6211' : 'AI') + '</div><div class="msg-body"><div class="content">' + content + '</div><div class="message-meta"><span class="message-time">' + escapeHtml(formatMessageTime(createdAt)) + '</span>' + actions + copy + '</div></div>';
+            div.innerHTML = '<div class="msg-body"><div class="message-label">' + (role === 'user' ? '\u6211' : '\u667a\u80fd\u52a9\u624b') + '</div><div class="content">' + content + '</div><div class="message-meta"><span class="message-time">' + escapeHtml(formatMessageTime(createdAt)) + '</span>' + copy + actions + '</div></div>';
             const btn = div.querySelector('.copy-btn');
             if (btn) {
                 btn.dataset.text = rawText || '';
@@ -867,6 +876,11 @@ async def index():
             if (countEl) countEl.textContent = count ? '(' + count + ')' : '';
         }
 
+        function renderSessionItem(session) {
+            const title = session.title || text.newChat;
+            return '<div class="session-item' + (session.session_id === activeSessionId ? ' active' : '') + '" data-id="' + escapeHtml(session.session_id) + '"><div class="session-info"><div class="session-title">' + escapeHtml(title) + '</div></div><button class="session-menu-btn" data-del="' + escapeHtml(session.session_id) + '" aria-label="删除对话" title="删除对话">' + svgIcon('more') + '</button></div>';
+        }
+
         async function loadSessionList() {
             try {
                 const res = await fetch(API_SESSIONS, { headers: authHeaders() });
@@ -877,21 +891,7 @@ async def index():
                 const kw = document.getElementById('sessionSearch').value.trim().toLowerCase();
                 if (kw) sessions = sessions.filter(s => (s.title || text.newChat).toLowerCase().includes(kw));
                 if (!sessions.length) { sessionList.innerHTML = '<div class="empty">' + (kw ? text.noMatch : text.noSessions) + '</div>'; return; }
-                const todayStart = new Date(new Date().setHours(0,0,0,0)).getTime();
-                const yesterdayStart = todayStart - 86400000;
-                const groups = [{ name: '\u4eca\u5929', items: [] }, { name: '\u6628\u5929', items: [] }, { name: '\u66f4\u65e9', items: [] }];
-                sessions.forEach(s => {
-                    const ts = s.last_active_at ? new Date(s.last_active_at).getTime() : 0;
-                    (ts >= todayStart ? groups[0] : ts >= yesterdayStart ? groups[1] : groups[2]).items.push(s);
-                });
-                sessionList.innerHTML = groups.filter(g => g.items.length).map(g => (
-                    '<div class="session-group"><div class="session-group-head"><span class="caret">▾</span>' + g.name + ' <span>(' + g.items.length + ')</span></div>' +
-                    g.items.map(s => {
-                        const title = s.title || text.newChat;
-                        const meta = (s.last_active_at ? new Date(s.last_active_at).toLocaleDateString('zh-CN') : '') + (s.message_count ? ' · ' + s.message_count + ' \u6761\u6d88\u606f' : '');
-                        return '<div class="session-item' + (s.session_id === activeSessionId ? ' active' : '') + '" data-id="' + escapeHtml(s.session_id) + '"><div class="session-info"><div class="session-title">' + escapeHtml(title) + '</div><div class="session-meta">' + escapeHtml(meta) + '</div></div><button class="icon-btn danger" data-del="' + escapeHtml(s.session_id) + '" title="\u5220\u9664">×</button></div>';
-                    }).join('') + '</div>'
-                )).join('');
+                sessionList.innerHTML = sessions.map(renderSessionItem).join('');
             } catch (e) {
                 const sessions = mergeCachedSessions([]);
                 document.getElementById('sessionCount').textContent = sessions.length ? '(' + sessions.length + ')' : '';
@@ -901,11 +901,7 @@ async def index():
                     sessionList.innerHTML = '<div class="empty">' + (kw ? text.noMatch : text.noSessions) + '</div>';
                     return;
                 }
-                sessionList.innerHTML = visible.map(s => {
-                    const title = s.title || text.newChat;
-                    const meta = (s.last_active_at ? new Date(s.last_active_at).toLocaleDateString('zh-CN') : '') + (s.message_count ? ' · ' + s.message_count + ' \u6761\u6d88\u606f' : '');
-                    return '<div class="session-item' + (s.session_id === activeSessionId ? ' active' : '') + '" data-id="' + escapeHtml(s.session_id) + '"><div class="session-info"><div class="session-title">' + escapeHtml(title) + '</div><div class="session-meta">' + escapeHtml(meta) + '</div></div><button class="icon-btn danger" data-del="' + escapeHtml(s.session_id) + '" title="\u5220\u9664">×</button></div>';
-                }).join('');
+                sessionList.innerHTML = visible.map(renderSessionItem).join('');
             }
         }
         async function openSession(sessionId) {
@@ -1225,6 +1221,11 @@ async def index():
         document.getElementById('drawerToggle').addEventListener('click', () => setDrawerCollapsed(true));
         document.getElementById('drawerRailBtn').addEventListener('click', () => setDrawerCollapsed(false));
         document.getElementById('newChatBtn').addEventListener('click', newChat);
+        document.getElementById('manageSessionsBtn').addEventListener('click', event => {
+            const managing = document.body.classList.toggle('session-management');
+            event.currentTarget.classList.toggle('active', managing);
+            event.currentTarget.setAttribute('aria-pressed', String(managing));
+        });
         document.getElementById('sendBtn').addEventListener('click', send);
         attachBtn.addEventListener('click', () => fileInput.click());
         fileInput.addEventListener('change', event => setSelectedFile(event.target.files[0] || null));

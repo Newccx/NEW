@@ -62,22 +62,39 @@ class FrontendChatContractTests(unittest.TestCase):
         self.assertRegex(self.html, r'\.drawer-collapsed \.msg-body\s*\{[^}]*max-width:\s*none;')
 
     def test_editorial_sidebar_and_attachment_control_are_present(self):
-        self.assertIn('--drawer-width: 292px', self.html)
+        self.assertIn('--drawer-width: 240px', self.html)
         self.assertRegex(self.html, r'\.sidebar\s*\{[^}]*border-right:\s*1px')
         self.assertIn('class="attach-btn"', self.html)
         self.assertIn('id="fileInput"', self.html)
         self.assertIn('id="attachmentStatus"', self.html)
 
     def test_concept_sidebar_is_compact_white_and_text_first(self):
-        self.assertIn('--drawer-width: 292px', self.html)
+        self.assertIn('--drawer-width: 240px', self.html)
         self.assertIn('background: #fff', self.html)
         self.assertRegex(self.html, r'\.new-chat-btn,\s*#sessionSearch,\s*#taskTabs,\s*#taskSearch,\s*\.task-add\s*\{\s*display:\s*none;')
+
+    def test_chat_message_contract_has_bubbles_timestamps_and_external_actions(self):
+        self.assertIn('智能助手', self.html)
+        self.assertRegex(self.html, r'\.message\.user\s*\{[^}]*justify-content:\s*flex-end;')
+        self.assertRegex(self.html, r'\.user \.content\s*\{[^}]*border:\s*1px solid')
+        self.assertRegex(self.html, r'\.assistant \.content\s*\{[^}]*border:\s*1px solid')
+        self.assertIn("role === 'assistant'", self.html)
+        self.assertIn('data-feedback="up"', self.html)
+        self.assertIn('data-feedback="down"', self.html)
+        self.assertIn('copy-btn', self.html)
+        self.assertIn('formatMessageTime(createdAt)', self.html)
+
+    def test_sidebar_exposes_conversation_management_without_timestamps(self):
+        self.assertIn('id="manageSessionsBtn"', self.html)
+        self.assertIn('class="session-menu-btn"', self.html)
+        self.assertNotIn("const meta = (s.last_active_at", self.html)
 
     def test_compact_new_chat_control_is_available_in_the_sidebar_header(self):
         self.assertRegex(
             self.html,
             r'<div class="drawer-title-row">\s*'
             r'<div class="drawer-name">.*?</div>\s*'
+            r'<button class="manage-sessions-btn" id="manageSessionsBtn".*?</button>\s*'
             r'<button class="new-chat-btn" id="newChatBtn"',
         )
         self.assertRegex(self.html, r'\.new-chat-btn\s*\{[^}]*display:\s*grid;')
