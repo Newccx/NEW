@@ -170,6 +170,35 @@ async def index():
         .content { padding: 15px 18px; border-radius: 18px; line-height: 1.78; font-size: 14px; overflow-wrap: anywhere; }
         .user .content { color: var(--text); background: rgba(229, 237, 255, .92); border: 1px solid rgba(47,102,246,.08); }
         .assistant .content { padding: 1px 4px; background: transparent; border: 0; box-shadow: none; }
+        .assistant-process {
+            margin: 0 0 12px;
+            border: 1px solid rgba(47,102,246,.18);
+            border-radius: 12px;
+            background: rgba(247,250,255,.96);
+            overflow: hidden;
+        }
+        .assistant-process summary {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 12px;
+            color: var(--blue-dark);
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+            user-select: none;
+        }
+        .assistant-process summary::marker { color: var(--blue); }
+        .process-count { color: var(--muted); font-weight: 600; }
+        .process-status { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 500; }
+        .assistant-process.is-error { border-color: rgba(217,91,100,.3); background: #fff8f8; }
+        .assistant-process.is-error summary { color: #b91c1c; }
+        .process-body { padding: 0 12px 10px; border-top: 1px solid rgba(151,166,193,.22); }
+        .process-steps { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+        .process-step { padding: 3px 0 3px 2px; }
+        .process-step:last-child { color: var(--text); font-weight: 600; }
+        .answer-block { margin-top: 0; padding-top: 2px; border-top: 1px solid rgba(151,166,193,.22); }
+        .answer-label { margin: 0 0 4px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
         .content p { margin: 0 0 .78em; }
         .content p:last-child { margin-bottom: 0; }
         .content h1, .content h2, .content h3 { margin: .95em 0 .5em; line-height: 1.35; }
@@ -795,7 +824,13 @@ async def index():
                 ? '<button class="message-action" type="button" data-feedback="up" aria-label="\u70b9\u8d5e" title="\u70b9\u8d5e">' + svgIcon('up') + '</button><button class="message-action" type="button" data-feedback="down" aria-label="\u8e29" title="\u8e29">' + svgIcon('down') + '</button>'
                 : '';
             const copy = rawText ? '<button class="message-action copy-btn" type="button" aria-label="\u590d\u5236" title="\u590d\u5236">' + svgIcon('copy') + '</button>' : '';
-            div.innerHTML = '<div class="msg-body"><div class="message-label">' + (role === 'user' ? '\u6211' : '\u667a\u80fd\u52a9\u624b') + '</div><div class="content">' + content + '</div><div class="message-meta"><span class="message-time">' + escapeHtml(formatMessageTime(createdAt)) + '</span>' + copy + actions + '</div></div>';
+            const process = role === 'assistant' && extraClass === 'streamingAssistant'
+                ? '<details class="assistant-process" open><summary><span>处理过程</span><span class="process-count">（0）</span><span class="process-status">进行中</span></summary><div class="process-body"><ol class="process-steps"></ol></div></details>'
+                : '';
+            const answer = role === 'assistant' && extraClass === 'streamingAssistant'
+                ? '<div class="answer-block"><div class="answer-label">最终答案</div><div class="content">' + content + '</div></div>'
+                : '<div class="content">' + content + '</div>';
+            div.innerHTML = '<div class="msg-body"><div class="message-label">' + (role === 'user' ? '\u6211' : '\u667a\u80fd\u52a9\u624b') + '</div>' + process + answer + '<div class="message-meta"><span class="message-time">' + escapeHtml(formatMessageTime(createdAt)) + '</span>' + copy + actions + '</div></div>';
             const btn = div.querySelector('.copy-btn');
             if (btn) {
                 btn.dataset.text = rawText || '';
@@ -817,16 +852,47 @@ async def index():
         function addMessage(role, content, extraClass, rawText) {
             return addMessageEl(role, content, extraClass || '', rawText);
         }
-        function appendStreamingToken(content) {
-            if (!content) return;
+        function ensureStreamingAssistant() {
             if (!streamingAssistant) {
                 streamingAssistant = {
                     element: addMessageEl('assistant', '', 'streamingAssistant', '', new Date().toISOString()),
                     rawText: ''
                 };
             }
-            streamingAssistant.rawText += String(content);
-            streamingAssistant.element.querySelector('.content').innerHTML = formatMarkdown(streamingAssistant.rawText);
+            return streamingAssistant;
+        }
+        function appendProcessStep(message) {
+            const value = String(message || '').trim();
+            if (!value) return;
+            const current = ensureStreamingAssistant();
+            const panel = current.element.querySelector('.assistant-process');
+            const steps = panel && panel.querySelector('.process-steps');
+            if (!panel || !steps) return;
+            const last = steps.lastElementChild;
+            if (last && last.dataset.value === value) return;
+            const item = document.createElement('li');
+            item.className = 'process-step';
+            item.dataset.value = value;
+            item.textContent = value;
+            steps.appendChild(item);
+            panel.querySelector('.process-count').textContent = '（' + steps.children.length + '）';
+            panel.open = true;
+            scrollChatToBottom();
+        }
+        function completeProcessPanel(status) {
+            if (!streamingAssistant) return;
+            const panel = streamingAssistant.element.querySelector('.assistant-process');
+            if (!panel) return;
+            const failed = status === 'error';
+            panel.classList.toggle('is-error', failed);
+            panel.querySelector('.process-status').textContent = failed ? '处理失败' : '已完成';
+            panel.open = false;
+        }
+        function appendStreamingToken(content) {
+            if (!content) return;
+            const current = ensureStreamingAssistant();
+            current.rawText += String(content);
+            current.element.querySelector('.content').innerHTML = formatMarkdown(current.rawText);
             scrollChatToBottom();
         }
         function consumeSseBuffer(buffer, onEvent) {
@@ -1008,12 +1074,18 @@ async def index():
                 let buf = '';
                 let finalData = null;
                 const handleEvent = evt => {
-                    if (evt.type === 'progress') setThinking(normalizeThinking(evt.message));
+                    if (evt.type === 'progress') {
+                        setThinking(normalizeThinking(evt.message));
+                        appendProcessStep(evt.message);
+                    }
                     if (evt.type === 'token') {
                         hideThinking();
                         appendStreamingToken(evt.content);
                     }
-                    if (evt.type === 'result') finalData = evt.data;
+                    if (evt.type === 'result') {
+                        finalData = evt.data;
+                        completeProcessPanel(evt.data && evt.data.status === 'error' ? 'error' : 'done');
+                    }
                 };
                 while (true) {
                     const { done, value } = await reader.read();
@@ -1027,12 +1099,31 @@ async def index():
                     if (finalData.task_created) loadTasks();
                     const assistantText = assistantRawText(finalData);
                     if (assistantText) cacheConversationMessage(activeSessionId, 'assistant', assistantText, new Date().toISOString());
-                    // 重新读取已落库的会话消息，确保当前页和刷新后的展示完全一致。
-                    await openSession(activeSessionId);
-                } else if (!streamingAssistant) {
-                    addMessage('assistant', '<div class="error-msg">' + text.noResult + '</div>');
+                    const current = streamingAssistant || (assistantText ? ensureStreamingAssistant() : null);
+                    if (current && assistantText) {
+                        current.rawText = assistantText;
+                        current.element.querySelector('.content').innerHTML = formatResult(finalData);
+                        const meta = current.element.querySelector('.message-meta');
+                        if (meta && !meta.querySelector('.copy-btn')) {
+                            const copyButton = document.createElement('button');
+                            copyButton.className = 'message-action copy-btn';
+                            copyButton.type = 'button';
+                            copyButton.setAttribute('aria-label', '复制');
+                            copyButton.title = '复制';
+                            copyButton.innerHTML = svgIcon('copy');
+                            copyButton.dataset.text = assistantText;
+                            copyButton.addEventListener('click', () => copyText(copyButton.dataset.text || ''));
+                            meta.insertBefore(copyButton, meta.querySelector('[data-feedback]'));
+                        }
+                    }
+                    completeProcessPanel(finalData.status === 'error' ? 'error' : 'done');
+                    loadSessionList();
+                } else {
+                    completeProcessPanel('error');
+                    if (!streamingAssistant) addMessage('assistant', '<div class="error-msg">' + text.noResult + '</div>');
                 }
             } catch (e) {
+                completeProcessPanel('error');
                 addMessage('assistant', '<div class="error-msg">' + text.requestFailed + escapeHtml(e.message) + '</div>');
             } finally {
                 hideThinking();

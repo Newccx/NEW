@@ -29,14 +29,38 @@ class FrontendChatContractTests(unittest.TestCase):
         self.assertRegex(self.html, r"\.chat-box\s*\{[^}]*overflow-y:\s*auto;")
         self.assertIn("scrollChatToBottom", self.html)
 
-    def test_send_reloads_saved_session_once_after_stream_finishes(self):
-        self.assertEqual(self.html.count("await openSession(activeSessionId);"), 1)
+    def test_send_refreshes_session_list_without_replacing_streaming_message(self):
+        self.assertEqual(self.html.count("await openSession(activeSessionId);"), 0)
         self.assertIn("loadSessionList();", self.html)
 
     def test_stream_tokens_are_appended_before_final_result(self):
         self.assertIn("evt.type === 'token'", self.html)
         self.assertIn("appendStreamingToken", self.html)
         self.assertIn("streamingAssistant", self.html)
+
+    def test_streaming_assistant_separates_process_panel_from_final_answer(self):
+        self.assertIn('class="assistant-process"', self.html)
+        self.assertIn('class="process-steps"', self.html)
+        self.assertIn('处理过程', self.html)
+        self.assertIn('最终答案', self.html)
+        self.assertIn('appendProcessStep', self.html)
+        self.assertIn('completeProcessPanel', self.html)
+
+    def test_progress_events_only_update_process_panel_and_completion_collapses_it(self):
+        self.assertRegex(
+            self.html,
+            r"if \(evt\.type === 'progress'\) \{[^}]*setThinking\([^;]+;[^}]*appendProcessStep\(evt\.message\)",
+        )
+        self.assertRegex(
+            self.html,
+            r"if \(evt\.type === 'result'\) \{[^}]*finalData = evt\.data;[^}]*completeProcessPanel\(",
+        )
+        self.assertIn('panel.open = false', self.html)
+        self.assertIn("current.element.querySelector('.content').innerHTML = formatResult(finalData);", self.html)
+
+    def test_history_messages_do_not_render_an_empty_process_panel(self):
+        self.assertIn("role === 'assistant' && extraClass === 'streamingAssistant'", self.html)
+        self.assertRegex(self.html, r"addMessageEl\(m\.role === 'user' \? 'user' : 'assistant'.*'history'")
 
     def test_conversation_cache_fallback_is_present(self):
         self.assertIn("cacheConversationMessage", self.html)
