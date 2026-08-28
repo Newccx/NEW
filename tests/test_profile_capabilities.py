@@ -64,6 +64,23 @@ async def test_root_permission_reply_is_unrestricted(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_system_admin_role_is_shown_without_claiming_super_admin(monkeypatch):
+    """ROLE_ADMIN 是系统管理员角色，但不能被展示成数据库超级管理员。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def get_snapshot(user_id):
+        return snapshot(user_id=user_id, is_super_admin=False, roles=["ROLE_ADMIN"],
+                        permission_codes=["SALES_ORDER_VIEW"])
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
+
+    assert "系统管理员：是" in result.message
+    assert "超级管理员：否" in result.message
+    assert "功能权限：SALES_ORDER_VIEW" in result.message
+
+
+@pytest.mark.asyncio
 async def test_profile_returns_saved_preferred_name(monkeypatch):
     """身份能力应返回持久保存的称呼及经过验证的身份字段。"""
     from app.orchestrator import capability_handlers as module

@@ -17,6 +17,17 @@ def test_single_order_workflow_capability_skips_planning():
     assert langgraph_flow.route_after_capability_understanding(state) == "order_workflow_node"
 
 
+def test_my_orders_capability_routes_to_dedicated_orders_node():
+    """“查询我的订单”必须执行已授权的订单查询，不能落入未接入兜底。"""
+    state = {
+        "capability_request": {
+            "capability": "get_my_orders",
+            "entities": {},
+        }
+    }
+    assert langgraph_flow.route_after_capability_understanding(state) == "my_orders_node"
+
+
 def test_trip_request_with_missing_fields_requests_input():
     """差旅能力缺少必填字段时必须直接补参。"""
     state = {

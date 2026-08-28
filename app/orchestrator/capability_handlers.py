@@ -58,6 +58,7 @@ class ProfileCapabilityHandler:
             "username": snapshot.username,
             "real_name": snapshot.real_name,
             "is_super_admin": snapshot.is_super_admin,
+            "is_system_admin": "ROLE_ADMIN" in snapshot.roles,
             "roles": snapshot.roles,
             "permission_codes": snapshot.permission_codes,
             "warehouse_ids": snapshot.warehouse_ids,
@@ -75,9 +76,13 @@ class ProfileCapabilityHandler:
         """只根据 data 中的已验证真值生成确定性中文权限摘要。"""
         roles = "、".join(data["roles"]) if data["roles"] else "无"
         admin_text = "是" if data["is_super_admin"] else "否"
+        system_admin_text = "是" if data["is_system_admin"] else "否"
+        permission_codes = data["permission_codes"]
+        permissions_text = "全部" if permission_codes is None else ("、".join(permission_codes) or "无")
         prefix = (
             f"当前用户：{data['username']}（{data['real_name']}）。"
-            f"超级管理员：{admin_text}。角色：{roles}。"
+            f"超级管理员：{admin_text}。系统管理员：{system_admin_text}。角色：{roles}。"
+            f"功能权限：{permissions_text}。"
         )
         if data["is_super_admin"]:
             return prefix + "仓库范围：不受限。区域范围：不受限。客户范围：不受限。商品范围：不受限。"

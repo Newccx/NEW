@@ -256,6 +256,16 @@ async def order_workflow_node(state: AgentState) -> dict:
     return {"result": result.model_dump(), "agent_name": "order_workflow"}
 
 
+async def my_orders_node(state: AgentState) -> dict:
+    """执行当前用户可访问订单的专用查询。"""
+    snapshot = state.get("permission_snapshot")
+    if snapshot is None:
+        return await _unimplemented_capability_node(state, "订单查询权限信息不完整，请稍后再试")
+    from app.services.my_orders_service import my_orders_service
+    result = await my_orders_service.get(snapshot, state.get("trace_id"))
+    return {"result": result.model_dump(), "agent_name": "my_orders"}
+
+
 async def profile_capability_node(state: AgentState) -> dict:
     """执行实时个人资料与权限能力。"""
     request = _capability_request(state)
@@ -314,6 +324,12 @@ async def _dispatch_validated_capability(
             return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程权限信息不完整，请稍后再试")
         from app.orchestrator.capability_handlers import handle_order_workflow
         return await handle_order_workflow(request, snapshot, state.get("trace_id"))
+    if definition.handler == "my_orders":
+        snapshot = state.get("permission_snapshot")
+        if snapshot is None:
+            return _unimplemented_capability_result(request, state.get("trace_id"), "订单查询权限信息不完整，请稍后再试")
+        from app.services.my_orders_service import my_orders_service
+        return await my_orders_service.get(snapshot, state.get("trace_id"))
     if definition.handler in {"profile", "permissions"}:
         from app.orchestrator.capability_handlers import profile_capability_handler
         if request.capability == "get_my_profile":
@@ -930,6 +946,7 @@ def route_after_capability_understanding(state: AgentState) -> str:
     handlers = {
         "conversation": "conversation_node",
         "order_workflow": "order_workflow_node",
+        "my_orders": "my_orders_node",
         "profile": "profile_capability_node", "assistant": "profile_capability_node",
         "permissions": "profile_capability_node",
         "business_trip": "business_trip_node",
@@ -982,6 +999,7 @@ def build_graph():
     g.add_node("capability_permission", _with_progress("正在校验权限", capability_permission_node))
     g.add_node("need_input_node", _with_progress("正在等待补充信息...", need_input_node))
     g.add_node("order_workflow_node", _with_progress("正在查询订单审批流程", order_workflow_node))
+    g.add_node("my_orders_node", _with_progress("正在查询可访问订单", my_orders_node))
     g.add_node("profile_capability_node", _with_progress("正在读取实时个人资料", profile_capability_node))
     g.add_node("business_trip_node", _with_progress("正在等待确认", business_trip_node))
     g.add_node("unavailable_capability_node", unavailable_capability_node)
@@ -1024,6 +1042,7 @@ def build_graph():
             "data_node": "data_node",
             "knowledge_node": "knowledge_node",
             "order_workflow_node": "order_workflow_node",
+            "my_orders_node": "my_orders_node",
             "profile_capability_node": "profile_capability_node",
             "business_trip_node": "business_trip_node",
             "unavailable_capability_node": "unavailable_capability_node",
@@ -1063,7 +1082,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "my_orders_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)
