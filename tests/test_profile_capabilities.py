@@ -77,7 +77,37 @@ async def test_system_admin_role_is_shown_without_claiming_super_admin(monkeypat
 
     assert "系统管理员：是" in result.message
     assert "超级管理员：否" in result.message
-    assert "功能权限：SALES_ORDER_VIEW" in result.message
+    assert "系统管理员：是" in result.message
+    assert "查看销售订单" in result.message
+    assert "SALES_ORDER_VIEW" not in result.message
+    assert result.data["feature_groups"] == [{"module": "销售订单", "actions": ["查看"]}]
+
+
+@pytest.mark.asyncio
+async def test_permission_reply_groups_database_codes_into_user_features(monkeypatch):
+    """权限码从数据库读取后只能以中文业务功能返回，不能裸露内部代码。"""
+    from app.orchestrator import capability_handlers as module
+
+    async def get_snapshot(user_id):
+        return snapshot(
+            user_id=user_id,
+            permission_codes=["SALES_ORDER_ADD", "SALES_ORDER_VIEW", "INVENTORY_VIEW"],
+        )
+
+    async def unavailable_llm(*args, **kwargs):
+        raise RuntimeError("LLM unavailable")
+
+    monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    monkeypatch.setattr(module.permission_presentation_service.llm_client, "chat", unavailable_llm)
+    result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
+
+    assert result.data["feature_groups"] == [
+        {"module": "销售订单", "actions": ["新增", "查看"]},
+        {"module": "库存", "actions": ["查看"]},
+    ]
+    assert "新增销售订单" in result.message
+    assert "查看库存" in result.message
+    assert "SALES_ORDER_ADD" not in result.message
 
 
 @pytest.mark.asyncio

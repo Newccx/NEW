@@ -5,6 +5,7 @@ from app.memory.user_memory import user_memory
 from app.services.business_trip_service import business_trip_service
 from app.services.order_workflow_service import order_workflow_service
 from app.services.permission_snapshot_service import PermissionSnapshot, permission_snapshot_service
+from app.services.permission_presentation_service import permission_presentation_service
 
 
 class ProfileCapabilityHandler:
@@ -66,23 +67,26 @@ class ProfileCapabilityHandler:
             "customer_ids": snapshot.customer_ids,
             "product_ids": snapshot.product_ids,
         }
+        presentation = await permission_presentation_service.present(
+            snapshot.permission_codes, snapshot.is_super_admin,
+        )
+        data["feature_groups"] = presentation.feature_groups
         return CapabilityResult(
             status="ok", capability="get_my_permissions",
-            message=self._permissions_message(data), data=data, trace_id=trace_id,
+            message=self._permissions_message(data, presentation.summary), data=data, trace_id=trace_id,
         )
 
     @staticmethod
-    def _permissions_message(data: dict) -> str:
+    def _permissions_message(data: dict, feature_summary: str) -> str:
         """只根据 data 中的已验证真值生成确定性中文权限摘要。"""
-        roles = "、".join(data["roles"]) if data["roles"] else "无"
+        role_labels = {"ROLE_ADMIN": "系统管理员", "ROLE_ROOT": "超级管理员"}
+        roles = "、".join(role_labels.get(role, "已授权角色") for role in data["roles"]) if data["roles"] else "无"
         admin_text = "是" if data["is_super_admin"] else "否"
         system_admin_text = "是" if data["is_system_admin"] else "否"
-        permission_codes = data["permission_codes"]
-        permissions_text = "全部" if permission_codes is None else ("、".join(permission_codes) or "无")
         prefix = (
             f"当前用户：{data['username']}（{data['real_name']}）。"
             f"超级管理员：{admin_text}。系统管理员：{system_admin_text}。角色：{roles}。"
-            f"功能权限：{permissions_text}。"
+            f"{feature_summary}"
         )
         if data["is_super_admin"]:
             return prefix + "仓库范围：不受限。区域范围：不受限。客户范围：不受限。商品范围：不受限。"
