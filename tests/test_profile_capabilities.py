@@ -26,20 +26,29 @@ def snapshot(**overrides):
 
 @pytest.mark.asyncio
 async def test_admin5_permission_reply_includes_real_scopes(monkeypatch):
-    """受限管理员只能获得实时范围摘要，不能被称为全量权限。"""
+    """受限管理员只能获得真实名称的范围摘要，不能被称为全量权限。"""
     from app.orchestrator import capability_handlers as module
 
     async def get_snapshot(user_id):
         assert user_id == 12
         return snapshot()
 
+    async def resolve_names(snapshot):
+        return {
+            "warehouse_names": ["北京一号仓", "上海中心仓"], "region_names": ["华北区"],
+            "customer_names": ["客户甲"], "product_names": ["产品A"],
+        }
+
     monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    monkeypatch.setattr(module.scope_name_service, "resolve", resolve_names)
     result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
 
     assert result.data["is_super_admin"] is False
     assert result.data["warehouse_ids"] == [5, 6]
     assert "全部数据权限" not in result.message
-    assert "仓库范围：5、6" in result.message
+    assert "仓库范围：北京一号仓、上海中心仓" in result.message
+    assert "仓库范围：5、6" not in result.message
+    assert result.data["warehouse_names"] == ["北京一号仓", "上海中心仓"]
 
 
 @pytest.mark.asyncio
@@ -73,6 +82,9 @@ async def test_system_admin_role_is_shown_without_claiming_super_admin(monkeypat
                         permission_codes=["SALES_ORDER_VIEW"])
 
     monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    async def resolve_names(snapshot):
+        return {"warehouse_names": [], "region_names": [], "customer_names": [], "product_names": []}
+    monkeypatch.setattr(module.scope_name_service, "resolve", resolve_names)
     result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
 
     assert "系统管理员：是" in result.message
@@ -98,6 +110,9 @@ async def test_permission_reply_groups_database_codes_into_user_features(monkeyp
         raise RuntimeError("LLM unavailable")
 
     monkeypatch.setattr(module.permission_snapshot_service, "get", get_snapshot)
+    async def resolve_names(snapshot):
+        return {"warehouse_names": [], "region_names": [], "customer_names": [], "product_names": []}
+    monkeypatch.setattr(module.scope_name_service, "resolve", resolve_names)
     monkeypatch.setattr(module.permission_presentation_service.llm_client, "chat", unavailable_llm)
     result = await ProfileCapabilityHandler().get_my_permissions(user_id=12)
 

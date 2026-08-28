@@ -6,6 +6,7 @@ from app.services.business_trip_service import business_trip_service
 from app.services.order_workflow_service import order_workflow_service
 from app.services.permission_snapshot_service import PermissionSnapshot, permission_snapshot_service
 from app.services.permission_presentation_service import permission_presentation_service
+from app.services.scope_name_service import scope_name_service
 
 
 class ProfileCapabilityHandler:
@@ -67,6 +68,16 @@ class ProfileCapabilityHandler:
             "customer_ids": snapshot.customer_ids,
             "product_ids": snapshot.product_ids,
         }
+        try:
+            scope_names = await scope_name_service.resolve(snapshot)
+        except Exception:
+            scope_names = {
+                "warehouse_names": ["名称暂不可用"] * len(snapshot.warehouse_ids),
+                "region_names": ["名称暂不可用"] * len(snapshot.region_ids),
+                "customer_names": ["名称暂不可用"] * len(snapshot.customer_ids),
+                "product_names": ["名称暂不可用"] * len(snapshot.product_ids),
+            }
+        data.update(scope_names)
         presentation = await permission_presentation_service.present(
             snapshot.permission_codes, snapshot.is_super_admin,
         )
@@ -92,15 +103,15 @@ class ProfileCapabilityHandler:
             return prefix + "仓库范围：不受限。区域范围：不受限。客户范围：不受限。商品范围：不受限。"
         return (
             prefix
-            + f"仓库范围：{ProfileCapabilityHandler._scope_text(data['warehouse_ids'])}。"
-            + f"区域范围：{ProfileCapabilityHandler._scope_text(data['region_ids'])}。"
-            + f"客户范围：{ProfileCapabilityHandler._scope_text(data['customer_ids'])}。"
-            + f"商品范围：{ProfileCapabilityHandler._scope_text(data['product_ids'])}。"
+            + f"仓库范围：{ProfileCapabilityHandler._scope_text(data['warehouse_names'])}。"
+            + f"区域范围：{ProfileCapabilityHandler._scope_text(data['region_names'])}。"
+            + f"客户范围：{ProfileCapabilityHandler._scope_text(data['customer_names'])}。"
+            + f"商品范围：{ProfileCapabilityHandler._scope_text(data['product_names'])}。"
         )
 
     @staticmethod
-    def _scope_text(values: list[int]) -> str:
-        return "、".join(str(value) for value in values) if values else "无"
+    def _scope_text(values: list[str]) -> str:
+        return "、".join(values) if values else "无"
 
 
 profile_capability_handler = ProfileCapabilityHandler()
