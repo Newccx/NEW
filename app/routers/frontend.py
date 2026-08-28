@@ -352,10 +352,13 @@ async def index():
         .done { background: var(--green); }
         .overdue { background: var(--red); }
         .main { background: transparent; }
-        .topbar { height: 72px; justify-content: flex-end; padding: 0 36px; background: #fff; border-bottom: 1px solid var(--line); backdrop-filter: none; }
+        .topbar { height: 72px; justify-content: space-between; padding: 0 36px; background: #fff; border-bottom: 1px solid var(--line); backdrop-filter: none; }
         .drawer-open .topbar { padding-left: calc(var(--drawer-width) + 36px); }
         .drawer-collapsed .topbar { padding-left: 18px; }
         .drawer-open-btn { width: 34px; height: 34px; color: var(--blue); background: transparent; border-radius: 0; }
+        .chat-nav-control { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        #chatNav { color: var(--text); font-size: 13px; font-weight: 650; cursor: pointer; }
+        #chatNav:hover, #chatNav:focus { color: var(--blue); }
         .nav { gap: 24px; color: var(--text); font-size: 13px; }
         .nav a { color: var(--text); font-weight: 650; }
         .nav a:hover, .nav a:focus { color: var(--blue); }
@@ -450,9 +453,11 @@ async def index():
     </aside>
     <main class="main">
         <header class="topbar">
-            <button class="drawer-open-btn" id="drawerRailBtn" type="button" aria-label="&#23637;&#24320;&#20391;&#36793;&#26639;" title="&#23637;&#24320;&#20391;&#36793;&#26639;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-            <nav class="nav">
+            <div class="chat-nav-control">
+                <button class="drawer-open-btn" id="drawerRailBtn" type="button" aria-label="&#23637;&#24320;&#20391;&#36793;&#26639;" title="&#23637;&#24320;&#20391;&#36793;&#26639;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
                 <a id="chatNav">&#32842;&#22825;</a>
+            </div>
+            <nav class="nav">
                 <a id="calendarNav">&#24037;&#20316;&#35760;&#24405;<span class="badge" id="remindBadge">&#25552;&#37266;</span></a>
                 <span id="userNameDisplay"></span>
                 <a id="logoutBtn">&#36864;&#20986;</a>

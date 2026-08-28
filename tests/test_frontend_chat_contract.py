@@ -67,10 +67,19 @@ class FrontendChatContractTests(unittest.TestCase):
         self.assertIn("loadCachedConversation", self.html)
         self.assertIn("mergeCachedSessions", self.html)
 
-    def test_collapsed_drawer_uses_topbar_control_without_brand_or_rail(self):
+    def test_chat_control_stays_left_while_calendar_navigation_stays_right(self):
         topbar = re.search(r'<header class="topbar">(.*?)</header>', self.html, re.DOTALL)
         self.assertIsNotNone(topbar)
-        self.assertIn('id="drawerRailBtn"', topbar.group(1))
+        self.assertRegex(
+            topbar.group(1),
+            r'<div class="chat-nav-control">\s*'
+            r'<button class="drawer-open-btn" id="drawerRailBtn".*?</button>\s*'
+            r'<a id="chatNav">.*?</a>\s*'
+            r'</div>\s*'
+            r'<nav class="nav">\s*'
+            r'<a id="calendarNav">',
+        )
+        self.assertRegex(self.html, r'\.topbar\s*\{[^}]*justify-content:\s*space-between;')
         self.assertNotIn('id="drawerRail"', self.html)
         self.assertNotIn('.drawer-rail', self.html)
         self.assertNotRegex(self.html, r'<div class="brand">')
