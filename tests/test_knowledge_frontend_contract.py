@@ -120,3 +120,12 @@ def test_console_visual_tokens_present():
     src = _page_src()
     for token in ("--navy:", "--brand:", "--surface:", ".console-toolbar", ".status-chip", ".table-shell"):
         assert token in src
+
+
+def test_document_console_controls_present():
+    src = _page_src()
+    assert "docs-filter-group" in src
+    for text in ("分块方式", "分块数", "索引状态", "更新时间"):
+        assert text in src
+    for operation in ("openDocModal(0)", "openBatchUpload()", "reindexDoc", "toggleDoc", "deleteDoc"):
+        assert operation in src

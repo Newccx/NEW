@@ -575,6 +575,9 @@ async def knowledge_page():
 
     .toolbar, .console-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); flex-wrap: wrap; min-height: 34px; }
     .toolbar .spacer { flex: 1; }
+    .docs-filter-group { display: flex; align-items: center; gap: var(--space-2); padding: 4px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-muted); flex-wrap: wrap; }
+    .docs-filter-group select { height: 30px; padding: 0 26px 0 9px; border: 1px solid var(--border-2); border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
+    .docs-filter-group select:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
     .search { position: relative; }
     .search input { height: 32px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 6px; width: 220px; outline: none; font-size: 13px; transition: border .15s, box-shadow .15s; background: var(--surface); }
     .search input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
@@ -733,7 +736,18 @@ async def knowledge_page():
                 <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
                 <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
                 <div class="spacer"></div>
-                <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
+                <div class="docs-filter-group" id="docs-filter-group">
+                    <select id="docStatusFilter" aria-label="文档状态筛选" onchange="renderDocs()">
+                        <option value="">全部状态</option><option value="active">已启用</option><option value="disabled">已停用</option>
+                    </select>
+                    <select id="docChunkFilter" aria-label="分块方式筛选" onchange="renderDocs()">
+                        <option value="">全部分块方式</option><option value="paragraph">按段落</option><option value="fixed">固定长度</option><option value="markdown">Markdown 标题</option><option value="parent_child">父子分块</option>
+                    </select>
+                    <select id="docIndexFilter" aria-label="索引状态筛选" onchange="renderDocs()">
+                        <option value="">全部索引状态</option><option value="indexed">已索引</option><option value="indexing">索引中</option><option value="pending">待索引</option><option value="failed">索引失败</option>
+                    </select>
+                    <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
+                </div>
             </div>
             <div class="card">
                 <div class="card-head"><div><span class="t">文档列表</span><span class="sub" id="docFolderLabel">当前文件夹：全部文件</span></div></div>
@@ -1184,16 +1198,20 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(d => Number(d.folder_id) === currentFolderId);
         const kw = (document.getElementById('docSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(d => (d.title || '').toLowerCase().includes(kw) || (d.file_name || '').toLowerCase().includes(kw));
-        if (!items.length) { panel.innerHTML = '<div class="empty">暂无文档</div>'; return; }
+        const status = document.getElementById('docStatusFilter').value;
+        const chunkMethod = document.getElementById('docChunkFilter').value;
+        const indexStatus = document.getElementById('docIndexFilter').value;
+        if (status) items = items.filter(d => d.status === status);
+        if (chunkMethod) items = items.filter(d => d.chunk_method === chunkMethod);
+        if (indexStatus) items = items.filter(d => d.index_status === indexStatus);
+        if (!items.length) { panel.innerHTML = '<div class="empty">暂无符合筛选条件的文档</div>'; return; }
         const rows = items.map(d => '<tr>' +
-            '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + '</div></td>' +
-            '<td>' + esc(folderName(d.folder_id)) + '</td>' +
-            '<td>' + fileTypeLabel(d.file_type) + '</td>' +
+            '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + ' · ' + esc(folderName(d.folder_id)) + '</div></td>' +
+            '<td><div>' + esc(d.category || '-') + '</div><div class="cell-sub">' + (d.tags ? esc(d.tags) : fileTypeLabel(d.file_type)) + ' · ' + statusTag(d.status) + '</div></td>' +
             '<td><span class="method-badge">' + methodLabel(d.chunk_method) + '</span></td>' +
             '<td>' + (d.chunk_count || 0) + '</td>' +
-            '<td>' + esc(d.updated_by_name || '-') + '</td>' +
-            '<td>' + fmtTime(d.updated_at) + '</td>' +
             '<td>' + indexTag(d.index_status) + '</td>' +
+            '<td>' + fmtTime(d.updated_at) + '</td>' +
             '<td><div class="row-actions">' +
             '<button class="btn text sm" onclick="previewDoc(' + d.id + ')">预览</button>' +
             '<button class="btn text sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
@@ -1201,7 +1219,7 @@ async def knowledge_page():
             '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标题</th><th>文件夹</th><th>类型</th><th>分块方式</th><th>分块数</th><th>更新人</th><th>更新时间</th><th>索引状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标题</th><th>分类 / 标签</th><th>分块方式</th><th>分块数</th><th>索引状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function previewDoc(id) {
         const data = await api('/bases/' + kbId + '/docs/' + id);
