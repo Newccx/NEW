@@ -608,7 +608,10 @@ async def knowledge_page():
     tr:last-child td { border-bottom: 0; }
     .cell-title { font-weight: 500; color: var(--text); }
     .cell-sub { font-size: 12px; color: var(--text-3); }
-    .empty { padding: 48px; text-align: center; color: var(--text-3); }
+    .empty, .loading-state, .empty-state, .error-state { padding: 48px; text-align: center; color: var(--text-3); }
+    .loading-state { color: var(--brand); }
+    .error-state { color: var(--danger); }
+    .state-action { margin-left: 8px; }
 
     .tag, .status-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.4; font-weight: 500; white-space: nowrap; }
     .tag.active { color: var(--success); background: var(--success-bg); }
@@ -706,6 +709,31 @@ async def knowledge_page():
 
     .toast { position: fixed; right: 20px; bottom: 20px; z-index: 400; padding: 10px 16px; border-radius: 8px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: none; font-size: 13px; }
     .toast.show { display: block; }
+
+    @media (max-width: 900px) {
+        .header { height: auto; min-height: 56px; padding: 10px var(--space-4); flex-wrap: wrap; gap: var(--space-2); }
+        .header .right { flex-wrap: wrap; }
+        .layout { display: block; min-height: auto; }
+        .sidebar { width: 100%; padding: var(--space-2); border-right: 0; border-bottom: 1px solid var(--border-2); overflow-x: auto; white-space: nowrap; }
+        .sidebar .side-title { display: inline-block; padding-bottom: 0; }
+        .tree { display: inline-flex; vertical-align: middle; gap: var(--space-1); }
+        .tree > li { display: inline-block; }
+        .tree-children { display: none !important; }
+        .tree-item { display: inline-flex; }
+        .side-add { display: inline-flex; margin: 0 0 0 var(--space-2); vertical-align: middle; }
+        .main { padding: var(--space-3); }
+        .tabs { gap: var(--space-4); overflow-x: auto; }
+        .tab { white-space: nowrap; }
+        .toolbar .spacer { display: none; }
+        .search, .search input { width: 100%; }
+        .docs-filter-group { width: 100%; }
+        .stat-grid { grid-template-columns: repeat(2, 1fr); }
+        .image-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+        .table-shell { overflow-x: auto; }
+    }
+    @media (max-width: 520px) {
+        .stat-grid { grid-template-columns: 1fr; }
+    }
 </style>
 </head>
 <body>
@@ -1001,6 +1029,21 @@ async def knowledge_page():
     function escapeHtml(v) { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
     function esc(v) { return escapeHtml(v); }
     function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2500); }
+    function renderPanelState(panelId, state, message, retryFn) {
+        const panel = document.getElementById(panelId);
+        if (!panel) return;
+        const retry = retryFn ? '<button class="btn ghost sm state-action" onclick="' + retryFn + '()">重试</button>' : '';
+        panel.innerHTML = '<div class="' + state + '">' + esc(message) + retry + '</div>';
+    }
+    function renderSettingsState(state, message, retryFn) {
+        const panel = document.getElementById('settingsPanel');
+        if (!panel) return;
+        let el = document.getElementById('settingsState');
+        if (!el) { el = document.createElement('div'); el.id = 'settingsState'; panel.prepend(el); }
+        if (!state) { el.innerHTML = ''; return; }
+        const retry = retryFn ? '<button class="btn ghost sm state-action" onclick="' + retryFn + '()">重试</button>' : '';
+        el.innerHTML = '<div class="' + state + '">' + esc(message) + retry + '</div>';
+    }
     function statusTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
     function indexTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
 
@@ -1213,9 +1256,15 @@ async def knowledge_page():
 
     // ── 文档 ──
     async function loadDocs() {
-        const data = await api('/bases/' + kbId + '/docs?page_size=1000');
-        docsCache = data.items || [];
-        renderDocs();
+        renderPanelState('docsPanel', 'loading-state', '正在加载文档…');
+        try {
+            const data = await api('/bases/' + kbId + '/docs?page_size=1000');
+            docsCache = data.items || [];
+            renderDocs();
+        } catch (e) {
+            renderPanelState('docsPanel', 'error-state', '文档加载失败，请检查网络后重试。', 'loadDocs');
+            toast('文档加载失败');
+        }
     }
     function renderDocs() {
         const panel = document.getElementById('docsPanel');
@@ -1229,7 +1278,11 @@ async def knowledge_page():
         if (status) items = items.filter(d => d.status === status);
         if (chunkMethod) items = items.filter(d => d.chunk_method === chunkMethod);
         if (indexStatus) items = items.filter(d => d.index_status === indexStatus);
-        if (!items.length) { panel.innerHTML = '<div class="empty">暂无符合筛选条件的文档</div>'; return; }
+        if (!items.length) {
+            const hasFilter = !!(currentFolderId || kw || status || chunkMethod || indexStatus);
+            renderPanelState('docsPanel', 'empty-state', hasFilter ? '没有符合筛选条件的文档' : '尚无文档');
+            return;
+        }
         const rows = items.map(d => '<tr>' +
             '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + ' · ' + esc(folderName(d.folder_id)) + '</div></td>' +
             '<td><div>' + esc(d.category || '-') + '</div><div class="cell-sub">' + (d.tags ? esc(d.tags) : fileTypeLabel(d.file_type)) + ' · ' + statusTag(d.status) + '</div></td>' +
@@ -1291,9 +1344,15 @@ async def knowledge_page():
 
     // ── FAQ ──
     async function loadFaqs() {
-        const data = await api('/bases/' + kbId + '/faqs?page_size=1000');
-        faqsCache = data.items || [];
-        renderFaqs();
+        renderPanelState('faqsPanel', 'loading-state', '正在加载 FAQ…');
+        try {
+            const data = await api('/bases/' + kbId + '/faqs?page_size=1000');
+            faqsCache = data.items || [];
+            renderFaqs();
+        } catch (e) {
+            renderPanelState('faqsPanel', 'error-state', 'FAQ 加载失败，请检查网络后重试。', 'loadFaqs');
+            toast('FAQ 加载失败');
+        }
     }
     function renderFaqs() {
         const panel = document.getElementById('faqsPanel');
@@ -1301,7 +1360,10 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(f => Number(f.folder_id) === currentFolderId);
         const kw = (document.getElementById('faqSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(f => (f.question || '').toLowerCase().includes(kw) || (f.answer || '').toLowerCase().includes(kw));
-        if (!items.length) { panel.innerHTML = '<div class="empty">暂无 FAQ</div>'; return; }
+        if (!items.length) {
+            renderPanelState('faqsPanel', 'empty-state', (currentFolderId || kw) ? '没有符合筛选条件的 FAQ' : '尚无 FAQ');
+            return;
+        }
         const rows = items.map(f => '<tr>' +
             '<td><div class="cell-title">' + esc(f.question) + '</div></td>' +
             '<td><div class="faq-answer-summary" title="' + esc(f.answer || '') + '">' + esc((f.answer || '').slice(0, 80) + ((f.answer || '').length > 80 ? '…' : '')) + '</div></td>' +
@@ -1340,9 +1402,15 @@ async def knowledge_page():
 
     // ── 图片 ──
     async function loadImages() {
-        const data = await api('/bases/' + kbId + '/images?page_size=500');
-        imagesCache = data.items || [];
-        renderImages();
+        renderPanelState('imgGrid', 'loading-state', '正在加载图片…');
+        try {
+            const data = await api('/bases/' + kbId + '/images?page_size=500');
+            imagesCache = data.items || [];
+            renderImages();
+        } catch (e) {
+            renderPanelState('imgGrid', 'error-state', '图片加载失败，请检查网络后重试。', 'loadImages');
+            toast('图片加载失败');
+        }
     }
     function renderImages() {
         const grid = document.getElementById('imgGrid');
@@ -1350,7 +1418,10 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(i => Number(i.folder_id) === currentFolderId);
         const kw = (document.getElementById('imgSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(i => (i.caption || '').toLowerCase().includes(kw));
-        if (!items.length) { grid.innerHTML = '<div class="empty">暂无图片</div>'; return; }
+        if (!items.length) {
+            renderPanelState('imgGrid', 'empty-state', (currentFolderId || kw) ? '没有符合筛选条件的图片' : '尚无图片');
+            return;
+        }
         grid.innerHTML = items.map(i => {
             const src = i.file_path ? ('/uploads/' + i.file_path) : '';
             const phClass = 'ph ph-' + ((Number(i.id) % 6) + 1);
@@ -1544,24 +1615,36 @@ async def knowledge_page():
 
     // ── 设置 ──
     async function loadSettings() {
-        await loadBases();
-        const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
-        let imgTotal = 0;
-        try { const img = await api('/bases/' + kbId + '/images?page_size=1'); imgTotal = img.total || 0; } catch (e) {}
-        document.getElementById('statDocs').textContent = b.doc_count || 0;
-        document.getElementById('statChunks').textContent = b.chunk_count || 0;
-        document.getElementById('statFaqs').textContent = b.faq_count || 0;
-        document.getElementById('statImages').textContent = imgTotal;
-        document.getElementById('baseName').textContent = b.name || '-';
-        document.getElementById('baseDesc').textContent = b.description || '暂无描述';
-        document.getElementById('baseModel').textContent = b.embedding_model || '-';
-        document.getElementById('baseCreator').textContent = b.created_by_name || '-';
-        document.getElementById('baseUpdater').textContent = b.updated_by_name || '-';
-        document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
-        document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
-        document.getElementById('baseStatus').innerHTML = statusTag(b.status);
-        const tbtn = document.getElementById('baseToggleBtn');
-        if (tbtn) tbtn.textContent = b.status === 'active' ? '停用' : '启用';
+        renderSettingsState('loading-state', '正在加载设置…');
+        try {
+            await loadBases();
+            const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
+            let imgTotal = 0;
+            let imageStatFailed = false;
+            try { const img = await api('/bases/' + kbId + '/images?page_size=1'); imgTotal = img.total || 0; }
+            catch (e) { imageStatFailed = true; }
+            document.getElementById('statDocs').textContent = b.doc_count || 0;
+            document.getElementById('statChunks').textContent = b.chunk_count || 0;
+            document.getElementById('statFaqs').textContent = b.faq_count || 0;
+            document.getElementById('statImages').textContent = imgTotal;
+            document.getElementById('baseName').textContent = b.name || '-';
+            document.getElementById('baseDesc').textContent = b.description || '暂无描述';
+            document.getElementById('baseModel').textContent = b.embedding_model || '-';
+            document.getElementById('baseCreator').textContent = b.created_by_name || '-';
+            document.getElementById('baseUpdater').textContent = b.updated_by_name || '-';
+            document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
+            document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
+            document.getElementById('baseStatus').innerHTML = statusTag(b.status);
+            const tbtn = document.getElementById('baseToggleBtn');
+            if (tbtn) tbtn.textContent = b.status === 'active' ? '停用' : '启用';
+            if (imageStatFailed) {
+                renderSettingsState('error-state', '图片统计加载失败，其他设置信息仍可使用。', 'loadSettings');
+                toast('图片统计加载失败');
+            } else renderSettingsState('', '');
+        } catch (e) {
+            renderSettingsState('error-state', '设置加载失败，请检查网络后重试。', 'loadSettings');
+            toast('设置加载失败');
+        }
     }
 
     (async function init() {

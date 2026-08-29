@@ -136,3 +136,9 @@ def test_secondary_console_sections_present():
     for marker in ("faq-answer-summary", "image-grid", "settings-section", "previewImage", "deleteImage"):
         assert marker in src
     assert "检索分析" not in src
+
+
+def test_console_state_and_responsive_markers_present():
+    src = _page_src()
+    for marker in ("loading-state", "empty-state", "error-state", "@media (max-width: 900px)"):
+        assert marker in src
