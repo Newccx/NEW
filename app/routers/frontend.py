@@ -444,6 +444,152 @@ async def index():
             .content { font-size: 14px; }
             .assistant .content { padding-top: 16px; }
         }
+        /* ── OTA 行程确认卡片（waiting_confirm）── */
+        .ota-confirm {
+            margin-top: 6px;
+            padding: 16px 18px;
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.88);
+            box-shadow: 0 10px 30px rgba(43, 64, 105, 0.10);
+        }
+        .ota-confirm-msg {
+            color: var(--text);
+            font-size: 14px;
+            font-weight: 650;
+            line-height: 1.6;
+            margin-bottom: 12px;
+        }
+        .ota-legs {
+            list-style: none;
+            margin: 0 0 10px;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .ota-legs li {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            color: var(--text);
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        .ota-leg-idx {
+            flex: 0 0 auto;
+            width: 20px;
+            height: 20px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            color: #fff;
+            background: var(--blue);
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .ota-plan-details {
+            margin: 8px 0 12px;
+            font-size: 12px;
+            color: var(--muted);
+        }
+        .ota-plan-details summary {
+            cursor: pointer;
+            color: var(--muted);
+            font-weight: 600;
+            user-select: none;
+        }
+        .ota-plan-details ol {
+            margin: 8px 0 0;
+            padding-left: 20px;
+            color: var(--muted);
+            line-height: 1.7;
+        }
+        .ota-options {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin: 6px 0 4px;
+        }
+        .ota-option {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 11px 13px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: #fff;
+            cursor: pointer;
+            transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+        }
+        .ota-option:hover {
+            border-color: rgba(47, 102, 246, 0.45);
+            background: rgba(47, 102, 246, 0.03);
+        }
+        .ota-option input[type="radio"] {
+            accent-color: var(--blue);
+            width: 16px;
+            height: 16px;
+            flex: 0 0 auto;
+            margin: 0;
+            cursor: pointer;
+        }
+        .ota-option:has(input:checked) {
+            border-color: var(--blue);
+            background: rgba(47, 102, 246, 0.07);
+            box-shadow: 0 0 0 3px rgba(47, 102, 246, 0.10);
+        }
+        .ota-opt-idx {
+            flex: 0 0 auto;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 700;
+        }
+        .ota-opt-leg {
+            flex: 0 0 auto;
+            padding: 2px 7px;
+            border-radius: 6px;
+            color: var(--blue);
+            background: rgba(47, 102, 246, 0.08);
+            font-size: 11px;
+            font-weight: 600;
+        }
+        .ota-opt-summary {
+            flex: 1;
+            min-width: 0;
+            color: var(--text);
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        .ota-confirm-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 14px;
+        }
+        .ota-confirm-actions .send-btn {
+            width: auto;
+            height: auto;
+            padding: 10px 20px;
+            border-radius: 11px;
+            font-size: 13px;
+        }
+        .ota-confirm-actions .task-tab {
+            width: auto;
+            padding: 10px 20px;
+            border-radius: 11px;
+            font-size: 13px;
+        }
+        .ota-empty {
+            padding: 12px 0;
+            color: var(--faint);
+            font-size: 13px;
+        }
+        .ota-cancelled {
+            padding: 8px 0;
+            color: var(--muted);
+            font-size: 13px;
+        }
     </style>
 </head>
 <body class="drawer-open">
