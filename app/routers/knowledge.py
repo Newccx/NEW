@@ -663,6 +663,10 @@ async def knowledge_page():
     .file-item .fstatus { font-size: 12px; flex-shrink: 0; }
     .file-item .fstatus.analyzing { color: var(--brand); animation: pulse 1s infinite; }
     .file-item .fstatus.done { color: var(--success); }
+    .file-item .fstatus.success { color: var(--success); }
+    .file-item .fstatus.failed { color: var(--danger); }
+    .batch-result-summary { margin-bottom: 10px; padding: 9px 12px; border-radius: 7px; background: var(--surface-muted); color: var(--text-2); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .batch-error { margin-top: 8px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
     @keyframes pulse { 0%,100%{opacity:.5;} 50%{opacity:1;} }
     .reco { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
     .reco .grp { flex: 1; min-width: 160px; }
@@ -714,12 +718,13 @@ async def knowledge_page():
         .header { height: auto; min-height: 56px; padding: 10px var(--space-4); flex-wrap: wrap; gap: var(--space-2); }
         .header .right { flex-wrap: wrap; }
         .layout { display: block; min-height: auto; }
-        .sidebar { width: 100%; padding: var(--space-2); border-right: 0; border-bottom: 1px solid var(--border-2); overflow-x: auto; white-space: nowrap; }
+        .sidebar { width: 100%; max-height: 40vh; padding: var(--space-2); border-right: 0; border-bottom: 1px solid var(--border-2); overflow: auto; white-space: nowrap; }
         .sidebar .side-title { display: inline-block; padding-bottom: 0; }
-        .tree { display: inline-flex; vertical-align: middle; gap: var(--space-1); }
-        .tree > li { display: inline-block; }
-        .tree-children { display: none !important; }
-        .tree-item { display: inline-flex; }
+        .tree { display: inline-flex; vertical-align: top; gap: var(--space-1); min-width: max-content; }
+        .tree > li { display: inline-block; vertical-align: top; }
+        .tree-children { display: none; }
+        .tree-children.show { display: block; }
+        .tree-item { display: flex; }
         .side-add { display: inline-flex; margin: 0 0 0 var(--space-2); vertical-align: middle; }
         .main { padding: var(--space-3); }
         .tabs { gap: var(--space-4); overflow-x: auto; }
@@ -730,6 +735,8 @@ async def knowledge_page():
         .stat-grid { grid-template-columns: repeat(2, 1fr); }
         .image-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
         .table-shell { overflow-x: auto; }
+        .docs-table .col-doc-secondary,
+        .faq-table .col-faq-secondary { display: none; }
     }
     @media (max-width: 520px) {
         .stat-grid { grid-template-columns: 1fr; }
@@ -1284,20 +1291,22 @@ async def knowledge_page():
             return;
         }
         const rows = items.map(d => '<tr>' +
-            '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + ' · ' + esc(folderName(d.folder_id)) + '</div></td>' +
-            '<td><div>' + esc(d.category || '-') + '</div><div class="cell-sub">' + (d.tags ? esc(d.tags) : fileTypeLabel(d.file_type)) + ' · ' + statusTag(d.status) + '</div></td>' +
+            '<td class="col-title"><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + '</div></td>' +
+            '<td class="col-doc-secondary">' + esc(folderName(d.folder_id)) + '</td>' +
+            '<td class="col-doc-secondary"><div>' + esc(d.category || '-') + '</div><div class="cell-sub">' + (d.tags ? esc(d.tags) : fileTypeLabel(d.file_type)) + '</div></td>' +
             '<td><span class="method-badge">' + methodLabel(d.chunk_method) + '</span></td>' +
-            '<td>' + (d.chunk_count || 0) + '</td>' +
+            '<td class="col-doc-secondary">' + (d.chunk_count || 0) + '</td>' +
             '<td>' + indexTag(d.index_status) + '</td>' +
-            '<td>' + fmtTime(d.updated_at) + '</td>' +
-            '<td><div class="row-actions">' +
+            '<td class="col-status">' + statusTag(d.status) + '</td>' +
+            '<td class="col-doc-secondary">' + fmtTime(d.updated_at) + '</td>' +
+            '<td class="col-actions"><div class="row-actions">' +
             '<button class="btn text sm" onclick="previewDoc(' + d.id + ')">预览</button>' +
             '<button class="btn text sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
             '<button class="btn text sm" onclick="toggleDoc(' + d.id + ',\'' + d.status + '\')">' + (d.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标题</th><th>分类 / 标签</th><th>分块方式</th><th>分块数</th><th>索引状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        panel.innerHTML = '<div class="table-shell"><table class="docs-table"><thead><tr><th class="col-title">标题</th><th class="col-doc-secondary">文件夹</th><th class="col-doc-secondary">分类 / 标签</th><th>分块方式</th><th class="col-doc-secondary">分块数</th><th>索引状态</th><th class="col-status">状态</th><th class="col-doc-secondary">更新时间</th><th class="col-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function previewDoc(id) {
         const data = await api('/bases/' + kbId + '/docs/' + id);
@@ -1365,15 +1374,20 @@ async def knowledge_page():
             return;
         }
         const rows = items.map(f => '<tr>' +
-            '<td><div class="cell-title">' + esc(f.question) + '</div></td>' +
+            '<td class="col-title"><div class="cell-title">' + esc(f.question) + '</div></td>' +
             '<td><div class="faq-answer-summary" title="' + esc(f.answer || '') + '">' + esc((f.answer || '').slice(0, 80) + ((f.answer || '').length > 80 ? '…' : '')) + '</div></td>' +
-            '<td>' + esc(fmtTime(f.updated_at) || '-') + '</td>' +
-            '<td><div class="row-actions">' +
+            '<td class="col-faq-secondary">' + esc(folderName(f.folder_id)) + '</td>' +
+            '<td class="col-faq-secondary">' + esc(f.category || '-') + '</td>' +
+            '<td class="col-faq-secondary">' + (f.alias_count || 0) + '</td>' +
+            '<td class="col-faq-secondary">' + (f.hit_count || 0) + '</td>' +
+            '<td class="col-status">' + statusTag(f.status) + '</td>' +
+            '<td class="col-faq-secondary">' + esc(fmtTime(f.updated_at) || '-') + '</td>' +
+            '<td class="col-actions"><div class="row-actions">' +
             '<button class="btn text sm" onclick="openFaqModal(' + f.id + ')">编辑</button>' +
             '<button class="btn text sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteFaq(' + f.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>问题</th><th>答案摘要</th><th>更新时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        panel.innerHTML = '<div class="table-shell"><table class="faq-table"><thead><tr><th class="col-title">问题</th><th>答案摘要</th><th class="col-faq-secondary">文件夹</th><th class="col-faq-secondary">分类</th><th class="col-faq-secondary">别名数</th><th class="col-faq-secondary">命中数</th><th class="col-status">状态</th><th class="col-faq-secondary">更新时间</th><th class="col-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function openFaqModal(id) {
         let f = null;
@@ -1561,11 +1575,15 @@ async def knowledge_page():
     function renderBatchFiles() {
         const wrap = document.getElementById('batchFileList');
         if (!batchFiles.length) { wrap.innerHTML = '<div class="empty" style="padding:20px">尚未选择文件</div>'; updateBatchConfirm(); return; }
-        wrap.innerHTML = batchFiles.map((f, i) => {
+        const successCount = batchFiles.filter(f => f.status === 'success').length;
+        const failedCount = batchFiles.filter(f => f.status === 'failed').length;
+        const summary = (successCount || failedCount) ? '<div class="batch-result-summary"><span>入库结果：成功 ' + successCount + ' 个，失败 ' + failedCount + ' 个</span>' +
+            (failedCount ? '<button class="btn ghost sm" onclick="retryBatchFailures()">重试失败项</button>' : '') + '</div>' : '';
+        wrap.innerHTML = summary + batchFiles.map((f, i) => {
             const ext = (f.file_name.split('.').pop() || '').toLowerCase();
             const meta = (ext === 'md' ? 'Markdown' : '纯文本') + ' · ' + fmtSize(f.size);
             let reco = '';
-            if (f.status === 'done') {
+            if (f.status === 'done' || f.status === 'failed') {
                 reco = '<div class="reco">' +
                     '<div class="grp"><label>分块方式</label><select id="bm_' + i + '" onchange="batchFiles[' + i + '].method=this.value">' + chunkMethodOptions(f.method) + '</select></div>' +
                     '<div class="grp"><label>目标大小（字）</label><input id="bs_' + i + '" type="number" value="' + f.chunk_size + '" onchange="batchFiles[' + i + '].chunk_size=Number(this.value)||0"></div>' +
@@ -1573,12 +1591,17 @@ async def knowledge_page():
                     '<div class="reason">🤖 <b>推荐理由：</b>' + esc(f.reason || '（无）') + '</div>' +
                     '</div>';
             }
+            const statusText = f.status === 'analyzing' ? '⏳ 分析中…' :
+                f.status === 'uploading' ? '⏳ 入库中…' :
+                f.status === 'success' ? '✓ 入库成功' :
+                f.status === 'failed' ? '✕ 入库失败' : '✓ 已分析';
+            const errorLine = f.status === 'failed' ? '<div class="batch-error">' + esc(f.error || '入库失败，请重试') + '</div>' : '';
             return '<div class="file-item">' +
                 '<div class="row">' +
                 '<div class="fico">📄</div>' +
                 '<div class="finfo"><div class="fname">' + esc(f.file_name) + '</div><div class="fmeta">' + meta + '</div></div>' +
-                '<div class="fstatus ' + (f.status === 'analyzing' ? 'analyzing' : 'done') + '">' + (f.status === 'analyzing' ? '⏳ 分析中…' : '✓ 已分析') + '</div>' +
-                '</div>' + reco +
+                '<div class="fstatus ' + f.status + '">' + statusText + '</div>' +
+                '</div>' + errorLine + reco +
                 '</div>';
         }).join('');
         updateBatchConfirm();
@@ -1589,28 +1612,46 @@ async def knowledge_page():
         btn.disabled = !ready;
         btn.textContent = ready ? ('确认入库（' + ready + ' 个文件）') : '确认入库';
     }
+    function retryBatchFailures() {
+        const failed = batchFiles.filter(f => f.status === 'failed');
+        if (!failed.length) return toast('暂无失败项');
+        failed.forEach(f => { f.status = 'done'; f.error = ''; });
+        confirmBatch();
+    }
     async function confirmBatch() {
         const ready = batchFiles.filter(f => f.status === 'done');
         if (!ready.length) return toast('暂无可入库文件');
         const files = ready.map(f => ({ file_name: f.file_name, content: f.content, category: '', folder_id: f.folder_id, chunk_method: f.method, chunk_size: f.chunk_size }));
         const btn = document.getElementById('batchConfirmBtn');
         btn.disabled = true; btn.textContent = '入库中…';
+        ready.forEach(f => { f.status = 'uploading'; f.error = ''; });
+        renderBatchFiles();
         try {
             const r = await api('/bases/' + kbId + '/docs/upload-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: files }) });
             const results = r.results || [];
+            ready.forEach((f, i) => {
+                const result = results[i] || { ok: false, error: '服务未返回该文件的处理结果' };
+                f.status = result.ok ? 'success' : 'failed';
+                f.error = result.ok ? '' : String(result.error || '入库失败，请重试');
+            });
             const ok = results.filter(x => x.ok).length;
-            const fail = results.length - ok;
+            const fail = ready.length - ok;
             let msg = '已入库 ' + ok + ' 个文档';
             if (fail) msg += '，失败 ' + fail + ' 个';
             toast(msg);
-            if (fail) {
-                const errs = results.filter(x => !x.ok).map(x => x.file_name + '：' + x.error).join('；');
-                if (errs) alert(errs);
+            renderBatchFiles();
+            if (!fail) {
+                batchFiles = [];
+                document.getElementById('batchFileInput').value = '';
+                closeModal('batchMask');
             }
-        } catch (e) { alert(e.message); }
-        closeModal('batchMask');
-        docsCache = null;
-        loadDocs();
+            if (ok) { docsCache = null; loadDocs(); }
+        } catch (e) {
+            ready.forEach(f => { f.status = 'failed'; f.error = String(e.message || '入库请求失败，请重试'); });
+            renderBatchFiles();
+            toast('入库请求失败，失败项可重试');
+        }
+        if (batchFiles.some(f => f.status === 'failed')) updateBatchConfirm();
     }
 
     // ── 设置 ──
