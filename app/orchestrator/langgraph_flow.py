@@ -13,6 +13,7 @@
 
 import json
 import logging
+import re
 from datetime import datetime
 from typing import TypedDict, Any
 
@@ -29,6 +30,7 @@ from app.agent.llm_client import chat_with_stream
 from app.orchestrator.planner import planner, extract_task_title
 from app.orchestrator.capability_schema import CapabilityRequest, CapabilityResult
 from app.orchestrator.capability_registry import registry
+from app.orchestrator.execution_trace import execution_trace_event
 from app.tools.follow_up_router import should_reuse_result, compose_reuse_reply
 from app.tools.time_tool import TimeTool
 from app.tools.weather_tool import WeatherTool
@@ -71,23 +73,76 @@ class AgentState(TypedDict, total=False):
     stream_callback: Any    # 用户可见回答 token 回调（可选）
 
 
-async def _emit_progress(state: AgentState, message: str) -> None:
-    """发送进度事件（如果配置了进度回调）"""
+async def _emit_progress(
+    state: AgentState, *, node: str, action: str, detail: str, status: str = "completed",
+) -> None:
+    """发送真实执行链路事件（如果配置了进度回调）。"""
     callback = state.get("progress_callback")
     if callback is None:
         return
     try:
-        await callback(message)
+        await callback(execution_trace_event(
+            node=node, action=action, detail=detail, status=status,
+        ))
     except Exception as e:
         logger.warning(f"进度事件发送失败: {e}")
 
 
-def _with_progress(message: str, node):
-    """给图节点包一层进度事件发送，不修改节点本身逻辑"""
+def _with_progress(_message: str, node):
+    """保留图节点包装入口；事件仅由真实分支在完成后发送。"""
     async def wrapped(state: AgentState) -> dict:
-        await _emit_progress(state, message)
         return await node(state)
     return wrapped
+
+
+# OTA 业务能力 → 关键词集合（小写匹配）。关键词集合保持极简，避免误命中。
+# 主能力（book_trip）先于子能力（book_flight / book_train / book_hotel），确保「出差/行程」优先路由到 trip。
+_OTA_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("book_trip",   ("出差", "行程", "差旅", "商务出行")),
+    ("book_flight", ("机票", "航班", "订票", "飞机")),
+    ("book_train",  ("火车", "高铁", "动车", "列车")),
+    ("book_hotel",  ("酒店", "住宿", "宾馆")),
+)
+
+
+# OTA 业务能力 → 必填字段 → 中文标签。用于把 missing_fields 转成用户可读的中文提示。
+_OTA_REQUIRED_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "book_flight": (("from_city", "出发城市"), ("to_city", "目的地城市"), ("date", "出发日期")),
+    "book_train":  (("from_station", "出发站"), ("to_station", "到达站"), ("date", "出发日期")),
+    "book_hotel":  (("city", "城市"), ("check_in", "入住日期"), ("check_out", "离店日期")),
+    "book_trip":   (("from_city", "出发城市"), ("to_city", "目的地城市"),
+                    ("depart_date", "出发日期"), ("return_date", "返程日期")),
+}
+
+
+def _match_ota_keyword(user_input: str) -> str | None:
+    """根据用户输入关键词命中 OTA 业务能力；无命中返回 None。
+
+    用于 LLM 不可用/识别失败时的关键词兜底路由，让「北京出差规划行程」
+    这类口语化输入仍能进入 ota-coordinator。具体参数（城市/日期）由
+    ota-coordinator 的 UserInputExtractor 负责抽取。
+    """
+    if not user_input:
+        return None
+    text = user_input.lower()
+    for capability, keywords in _OTA_KEYWORDS:
+        if any(kw in text for kw in keywords):
+            return capability
+    return None
+
+
+def _ota_missing_fields(capability: str, entities: dict) -> list[dict]:
+    """根据 OTA 能力的必填字段定义，返回结构化缺失字段 [{field, label}]。
+
+    entities 里的字段有值（trim 非空）视为已提供，未提供的返回结构化数据，
+    供前端按 label 渲染「请补充：XX」提示。
+    """
+    required = _OTA_REQUIRED_FIELDS.get(capability, ())
+    return [
+        {"field": field, "label": label}
+        for field, label in required
+        if not str(entities.get(field, "") or "").strip()
+    ]
 
 
 def _check_policy(action: str, state: AgentState) -> dict | None:
@@ -115,6 +170,11 @@ async def security_check(state: AgentState) -> dict:
     user_input = state["user_input"]
     safety_check = prompt_guard.check_input(user_input)
     if not safety_check["safe"]:
+        await _emit_progress(
+            state, node="security_check", action="输入安全检查未通过",
+            detail=f"检测到风险类型：{'、'.join(safety_check['threats'])}；请求已在执行前拦截。",
+            status="failed",
+        )
         logger.warning(f"检测到注入威胁: {safety_check['threats']}")
         await audit_logger.log(
             "unsafe_input", str(state.get("user_id", "")),
@@ -125,27 +185,55 @@ async def security_check(state: AgentState) -> dict:
             "result": {"status": "error", "message": "输入包含不安全内容", "error_code": "UNSAFE_INPUT"},
             "error": "unsafe_input",
         }
-    return {"user_input": prompt_guard.sanitize_input(user_input)}
+    sanitized = prompt_guard.sanitize_input(user_input)
+    await _emit_progress(
+        state, node="security_check", action="输入安全检查通过",
+        detail="已完成注入规则检查并清洗输入；请求继续进入业务编排。",
+    )
+    return {"user_input": sanitized}
 
 
 async def save_user_message(state: AgentState) -> dict:
     """保存用户消息到 Redis（确定性）"""
     await session_memory.add_message(state["session_id"], "user", state["user_input"])
+    await _emit_progress(
+        state, node="save_user_message", action="已写入本轮用户消息",
+        detail="会话历史已更新，后续能力识别可使用本轮上下文。",
+    )
     return {}
 
 
 async def classify_intent(state: AgentState) -> dict:
     """识别业务能力；仅显式传入的兼容意图可绕过该协议。"""
+    # OTA 关键词兜底：LLM 不可用或识别失败时仍能路由到 ota-coordinator。
+    # 仅覆盖 4 个 OTA 业务能力的"是否属于 OTA 范畴"判断；具体参数抽取交给 ota-coordinator。
+    ota_capability = _match_ota_keyword(state.get("user_input", ""))
+    if ota_capability:
+        request = CapabilityRequest(capability=ota_capability, entities={})
+        await _emit_progress(
+            state, node="classify_intent", action="OTA 关键词路由命中",
+            detail=f"用户输入命中 OTA 关键词，直接路由到 {ota_capability}（跳过 LLM 分类）。",
+        )
+        return {"intent": "capability", "capability_request": request.model_dump()}
+
     # 二次确认是受路由参数约束的确定性操作，不能依赖 LLM 再识别原始差旅字段。
     if state.get("confirm") and state.get("confirmation_request_id"):
         request = CapabilityRequest(
             capability="create_business_trip_request", entities={},
+        )
+        await _emit_progress(
+            state, node="classify_intent", action="识别为已确认的差旅创建请求",
+            detail="使用确认请求 ID 恢复已预览的差旅申请；未重新解析用户原始输入。",
         )
         return {"intent": "capability", "capability_request": request.model_dump()}
 
     # 前端兼容入口显式携带旧意图时，保留原有路由。
     if state.get("intent"):
         logger.info(f"前端直达意图: {state['intent']} (输入: {state['user_input'][:50]})")
+        await _emit_progress(
+            state, node="classify_intent", action="使用前端指定的意图路由",
+            detail=f"前端明确传入 intent={state['intent']}；跳过业务能力分类。",
+        )
         return {}
 
     request = await planner.classify_capability(
@@ -157,11 +245,20 @@ async def classify_intent(state: AgentState) -> dict:
     ):
         request_data = request.model_dump()
         request_data["missing_fields"] = request.missing_fields
+        await _emit_progress(
+            state, node="classify_intent", action="业务能力识别需要补充信息",
+            detail=f"识别结果：{request.capability}；缺少字段：{'、'.join(request.missing_fields) or '未提供有效能力'}。",
+            status="failed",
+        )
         return {
             "intent": "need_input",
             "capability_request": request_data,
         }
 
+    await _emit_progress(
+        state, node="classify_intent", action="业务能力识别完成",
+        detail=f"识别结果：{request.capability}；已通过白名单校验，等待权限和处理器路由。",
+    )
     return {
         "intent": "capability",
         "capability_request": request.model_dump(),
@@ -171,13 +268,31 @@ async def classify_intent(state: AgentState) -> dict:
 async def need_input_node(state: AgentState) -> dict:
     """返回结构化补参结果，避免异常能力请求进入通用查询链路。"""
     request = state.get("capability_request") or {}
-    missing_fields = request.get("missing_fields", [])
+    capability = request.get("capability", "need_input")
+    entities = request.get("entities") or {}
+    # OTA 能力优先用本服务的中文标签表（结构化 [{field, label}]），
+    # 让前端直接列表渲染 + 中文提示；其他能力保留旧的 missing_fields 字段名列表。
+    if capability in _OTA_REQUIRED_FIELDS:
+        missing_fields_struct = _ota_missing_fields(capability, entities)
+        labels = "、".join(item["label"] for item in missing_fields_struct) or "必要业务信息"
+        message = f"请补充：{labels}"
+        data = {"missing_fields": missing_fields_struct}
+    else:
+        missing_fields = request.get("missing_fields", [])
+        message = "请补充必要的业务信息后再试"
+        data = {"missing_fields": missing_fields}
+
     result = CapabilityResult(
         status="need_input",
-        capability=request.get("capability", "need_input"),
-        message="请补充必要的业务信息后再试",
-        data={"missing_fields": missing_fields},
+        capability=capability,
+        message=message,
+        data=data,
         trace_id=state.get("trace_id"),
+    )
+    await _emit_progress(
+        state, node="need_input_node", action="业务请求未执行，等待补充信息",
+        detail=f"能力：{capability}；缺少字段：{'、'.join(item['label'] if isinstance(item, dict) else item for item in data['missing_fields']) or '未识别到可执行能力'}。",
+        status="failed",
     )
     return {"result": result.model_dump(), "agent_name": "capability_router"}
 
@@ -207,16 +322,38 @@ async def capability_permission_node(state: AgentState) -> dict:
     """在每次能力执行前读取实时权限快照，JWT 仅保留认证用途。"""
     request = _capability_request(state)
     if request is None or request.missing_fields:
+        await _emit_progress(
+            state, node="capability_permission", action="跳过权限快照读取",
+            detail="当前能力请求无效或字段不完整，不能进入业务处理器。",
+            status="failed",
+        )
         return {}
     if request.capability == "describe_assistant":
+        await _emit_progress(
+            state, node="capability_permission", action="无需读取业务权限",
+            detail="助手介绍不访问用户、订单、库存或其他业务数据。",
+        )
         return {}
     try:
         snapshot = await permission_snapshot_service.get(state.get("user_id", 0))
     except Exception as exc:
+        await _emit_progress(
+            state, node="capability_permission", action="读取实时权限快照失败",
+            detail="权限服务未返回可用快照；已停止业务处理，避免在未知权限下访问数据。",
+            status="failed",
+        )
         logger.warning("读取实时权限快照失败: %s", exc)
         result = CapabilityResult(status="error", capability=request.capability,
             message="权限校验暂时不可用，请稍后再试", trace_id=state.get("trace_id"))
         return {"result": result.model_dump(), "error": "capability_permission_failed"}
+    await _emit_progress(
+        state, node="capability_permission", action="实时权限快照读取完成",
+        detail=(
+            f"角色 {len(snapshot.roles)} 个；功能权限 {len(snapshot.permission_codes)} 项；"
+            f"数据范围：仓库 {len(snapshot.warehouse_ids)}、区域 {len(snapshot.region_ids)}、"
+            f"客户 {len(snapshot.customer_ids)}、商品 {len(snapshot.product_ids)}。"
+        ),
+    )
     return {"user_permissions": {"warehouse_ids": snapshot.warehouse_ids,
             "region_ids": snapshot.region_ids, "customer_ids": snapshot.customer_ids,
             "product_ids": snapshot.product_ids, "is_super_admin": snapshot.is_super_admin,
@@ -253,6 +390,11 @@ async def order_workflow_node(state: AgentState) -> dict:
         return await _unimplemented_capability_node(state, "订单审批流程权限信息不完整，请稍后再试")
     from app.orchestrator.capability_handlers import handle_order_workflow
     result = await handle_order_workflow(request, snapshot, state.get("trace_id"))
+    await _emit_progress(
+        state, node="order_workflow_node", action="订单审批流程查询完成",
+        detail=f"执行器：OrderWorkflowService；能力：{request.capability}；结果：{result.status}；未使用通用 SQL 兜底。",
+        status="completed" if result.status == "ok" else "failed",
+    )
     return {"result": result.model_dump(), "agent_name": "order_workflow"}
 
 
@@ -263,6 +405,11 @@ async def my_orders_node(state: AgentState) -> dict:
         return await _unimplemented_capability_node(state, "订单查询权限信息不完整，请稍后再试")
     from app.services.my_orders_service import my_orders_service
     result = await my_orders_service.get(snapshot, state.get("trace_id"))
+    await _emit_progress(
+        state, node="my_orders_node", action="可访问销售订单查询完成",
+        detail=f"执行器：MyOrdersService；结果：{result.status}；仅返回当前权限范围内的订单。",
+        status="completed" if result.status == "ok" else "failed",
+    )
     return {"result": result.model_dump(), "agent_name": "my_orders"}
 
 
@@ -286,6 +433,14 @@ async def profile_capability_node(state: AgentState) -> dict:
         result = await profile_capability_handler.get_my_permissions(
             state.get("user_id", 0), state.get("trace_id"),
         )
+    await _emit_progress(
+        state, node="profile_capability", action="专用能力处理完成",
+        detail=(
+            f"执行器：ProfileCapabilityHandler；能力：{request.capability}；"
+            f"结果：{result.status}；未调用通用 SQL 查询。"
+        ),
+        status="completed" if result.status == "ok" else "failed",
+    )
     return {"result": result.model_dump(), "agent_name": "profile_capability"}
 
 
@@ -299,7 +454,38 @@ async def business_trip_node(state: AgentState) -> dict:
         request, state.get("user_id", 0), state.get("trace_id"),
         bool(state.get("confirm")), str(state.get("confirmation_request_id") or ""),
     )
+    await _emit_progress(
+        state, node="business_trip_node", action="差旅申请处理完成",
+        detail=(
+            f"执行器：BusinessTripService；{'已执行确认创建。' if state.get('confirm') else '仅生成预览，尚未创建。'}"
+            f"结果：{result.status}。"
+        ),
+        status="completed" if result.status == "ok" else "failed",
+    )
     return {"result": result.model_dump(), "agent_name": "business_trip"}
+
+
+async def ota_node(state: AgentState) -> dict:
+    """转发订票/查票请求到 ota-coordinator，返回真实票务数据。"""
+    request = _capability_request(state)
+    if request is None:
+        return await _unimplemented_capability_node(state, "订票请求无效，请稍后再试")
+    from app.services.ota_coordinator_client import ota_coordinator_client
+    result = await ota_coordinator_client.chat(
+        user_input=state.get("user_input", ""),
+        capability_id=f"ota.{request.capability}",
+        session_id=state.get("session_id"),
+        trace_id=state.get("trace_id"),
+    )
+    await _emit_progress(
+        state, node="ota_node", action="票务查询完成",
+        detail=(
+            f"执行器：OtaCoordinatorClient；能力：{request.capability}；"
+            f"结果：{result.status}；已转发到 ota-coordinator 编排多智能体查询真实票务数据。"
+        ),
+        status="completed" if result.status == "ok" else "failed",
+    )
+    return {"result": result.model_dump(), "agent_name": "ota"}
 
 
 async def unavailable_capability_node(state: AgentState) -> dict:
@@ -312,7 +498,15 @@ async def _dispatch_validated_capability(
 ) -> CapabilityResult:
     """仅按注册表分发已校验能力；不会重新理解用户输入或创建 SQL 能力。"""
     if request.missing_fields and not _is_trip_confirmation(state, request):
-        return _unimplemented_capability_result(request, state.get("trace_id"), "请补充必要的业务信息后再试")
+        # OTA 能力用中文标签拼提示；其他能力保留原兜底文案
+        if request.capability in _OTA_REQUIRED_FIELDS:
+            labels = "、".join(
+                item["label"] for item in _ota_missing_fields(request.capability, request.entities)
+            ) or "必要业务信息"
+            msg = f"请补充：{labels}"
+        else:
+            msg = "请补充必要的业务信息后再试"
+        return _unimplemented_capability_result(request, state.get("trace_id"), msg)
 
     definition = registry.get(request.capability)
     if definition is None:
@@ -404,6 +598,13 @@ async def save_history(state: AgentState) -> dict:
         status="completed" if result.get("status") == "ok" else "failed",
     )
     await session_memory.add_message(state["session_id"], "assistant", result.get("message", ""))
+    await _emit_progress(
+        state, node="save_history", action="已保存本轮执行结果",
+        detail=(
+            f"任务记录 {task_id} 已落库；助手回复已写入会话；最终状态：{result.get('status', 'unknown')}。"
+        ),
+        status="completed" if result.get("status") == "ok" else "failed",
+    )
     return {"task_id": task_id}
 
 
@@ -434,6 +635,11 @@ async def data_node(state: AgentState) -> dict:
     # 权限判定（RBAC）：读操作默认放行，命中禁用角色则拒绝
     denied = _check_policy("query", state)
     if denied is not None:
+        await _emit_progress(
+            state, node="data_node", action="数据查询被权限策略拦截",
+            detail=f"策略结果：{denied.get('error_code', 'PERMISSION_DENIED')}；未调用 DataAgent 或数据库。",
+            status="failed",
+        )
         return {"result": denied, "agent_name": "data_agent"}
 
     user_input = state["user_input"]
@@ -445,14 +651,30 @@ async def data_node(state: AgentState) -> dict:
         result = compose_reuse_reply(user_input, context)
         # 如果复用结果有效（非 error 且有数据），直接返回
         if result.get("status") == "ok" and result.get("data"):
+            await _emit_progress(
+                state, node="data_node", action="复用上一轮查询结果",
+                detail=(
+                    f"命中会话查询「{context.get('last_query', '未记录')}」；"
+                    f"直接返回 {len(result['data'])} 条已缓存结构化结果，未调用 DataAgent 或数据库。"
+                ),
+            )
             return {"result": result, "agent_name": "data_agent"}
         # 否则 fall through 到正常查询
         logger.info(f"复用结果无效（{result.get('message')}），改为重新查询")
+        await _emit_progress(
+            state, node="data_node", action="放弃复用上一轮结果",
+            detail="会话中没有可用行数据；将执行新的受权限约束的数据查询。",
+        )
 
     # 正常查询（先做查询改写：把省略追问补全为自包含查询）
     from app.orchestrator.query_rewriter import rewrite_if_needed
     resolved_query = await rewrite_if_needed(
         user_input, state.get("messages") or [], context,
+    )
+    rewrite_detail = "查询语句无需补全，直接执行用户本轮请求。" if resolved_query == user_input else "已补全省略的上下文条件后执行查询。"
+    await _emit_progress(
+        state, node="data_node", action="准备执行新的业务数据查询",
+        detail=f"执行器：DataAgent → DatabaseTool；{rewrite_detail}",
     )
     agent = DataAgent()
     agent_args = (
@@ -463,6 +685,15 @@ async def data_node(state: AgentState) -> dict:
     if state.get("stream_callback") is not None:
         agent_args += (state["stream_callback"],)
     result = await agent.execute(*agent_args)
+    data_rows = result.get("data") if isinstance(result.get("data"), list) else []
+    await _emit_progress(
+        state, node="data_node", action="业务数据查询已返回",
+        detail=(
+            f"执行器：DataAgent → DatabaseTool；状态：{result.get('status', 'unknown')}；"
+            f"返回 {len(data_rows)} 条记录；SQL 仅在服务端校验和执行，未向界面暴露。"
+        ),
+        status="completed" if result.get("status") == "ok" else "failed",
+    )
 
     # 查询成功时，把完整结构化结果写入 context（供后续追问复用）
     if result.get("status") == "ok":
@@ -475,6 +706,10 @@ async def data_node(state: AgentState) -> dict:
                 },
                 "last_query": resolved_query,
             })
+            await _emit_progress(
+                state, node="data_node", action="已更新可追问的数据上下文",
+                detail=f"已保存本轮查询和 {len(result.get('data') or [])} 条结构化结果，供明确追问时复用。",
+            )
         except Exception as e:
             logger.warning(f"保存追问上下文失败: {e}")
 
@@ -485,6 +720,11 @@ async def knowledge_node(state: AgentState) -> dict:
     """知识检索节点（确定性检索 + LLM 回答生成）"""
     denied = _check_policy("knowledge", state)
     if denied is not None:
+        await _emit_progress(
+            state, node="knowledge_node", action="知识检索被权限策略拦截",
+            detail=f"策略结果：{denied.get('error_code', 'PERMISSION_DENIED')}；未检索知识库。",
+            status="failed",
+        )
         return {"result": denied, "agent_name": "knowledge_agent"}
     agent = KnowledgeAgent()
     agent_args = (
@@ -494,6 +734,11 @@ async def knowledge_node(state: AgentState) -> dict:
     if state.get("stream_callback") is not None:
         agent_args += (state["stream_callback"],)
     result = await agent.execute(*agent_args)
+    await _emit_progress(
+        state, node="knowledge_node", action="知识库处理完成",
+        detail=f"执行器：KnowledgeAgent；结果：{result.get('status', 'unknown')}；已生成基于检索内容的回复。",
+        status="completed" if result.get("status") == "ok" else "failed",
+    )
     return {"result": result, "agent_name": "knowledge_agent"}
 
 
@@ -501,11 +746,21 @@ async def report_node(state: AgentState) -> dict:
     """报表节点（模板优先，未命中 LLM 兜底）"""
     denied = _check_policy("report", state)
     if denied is not None:
+        await _emit_progress(
+            state, node="report_node", action="报表生成被权限策略拦截",
+            detail=f"策略结果：{denied.get('error_code', 'PERMISSION_DENIED')}；未生成报表。",
+            status="failed",
+        )
         return {"result": denied, "agent_name": "report_agent"}
     agent = ReportAgent()
     result = await agent.execute(
         state["user_input"], state.get("messages") or [], state.get("context") or {},
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
+    )
+    await _emit_progress(
+        state, node="report_node", action="报表处理完成",
+        detail=f"执行器：ReportAgent；结果：{result.get('status', 'unknown')}。",
+        status="completed" if result.get("status") == "ok" else "failed",
     )
     return {"result": result, "agent_name": "report_agent"}
 
@@ -516,12 +771,22 @@ async def write_node(state: AgentState) -> dict:
     action = "update" if state.get("intent") == "update" else "create"
     denied = _check_policy(action, state)
     if denied is not None:
+        await _emit_progress(
+            state, node="write_node", action="写操作被权限策略拦截",
+            detail=f"策略结果：{denied.get('error_code', 'PERMISSION_DENIED')}；未调用 ERP 写入。",
+            status="failed",
+        )
         return {"result": denied, "agent_name": "write_agent"}
     agent = WriteAgent()
     result = await agent.execute(
         state["user_input"], state.get("messages") or [], state.get("context") or {},
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
         state.get("user_permissions"),
+    )
+    await _emit_progress(
+        state, node="write_node", action="单据写操作处理完成",
+        detail=f"执行器：WriteAgent；结果：{result.get('status', 'unknown')}。",
+        status="completed" if result.get("status") == "ok" else "failed",
     )
     return {"result": result, "agent_name": "write_agent"}
 
@@ -593,6 +858,13 @@ async def conversation_node(state: AgentState) -> dict:
 - 简洁回答，不要过度展开
 - 如果用户想查询数据但本节点无法处理，建议具体查询方式"""
     response = await chat_with_stream(prompt, state.get("stream_callback"))
+    await _emit_progress(
+        state, node="conversation_node", action="对话回复生成完成",
+        detail=(
+            f"执行器：LLM 对话生成；读取最近 {len(recent)} 条会话消息；"
+            f"{'参考了上一轮数据查询结果。' if data_context_text else '未读取上一轮数据查询结果。'}"
+        ),
+    )
     return {
         "result": {"status": "ok", "data": None, "sql": None, "message": response.strip()},
         "agent_name": "memory_handler",
@@ -680,10 +952,129 @@ async def _extract_city(user_input: str) -> str:
     return raw
 
 
+# 日期语义识别（确定性正则，零 LLM）。专门解析 LLM 改写后的标准时间标记：
+#   "今天" / "今日" / 默认 → 0（实时）
+#   "未来N天"             → N（上限 7）
+#   "N天后"               → N（上限 7）
+#   "明天/后天/大后天"      → 1/2/3（仅作兜底，LLM 失败时回退原文仍能识别）
+#
+# 数字驱动的匹配（最精确）必须放在字面量匹配之前，
+# 否则字面量「后天」会误匹配 `3天后` 中的子串。
+_WEATHER_DAYS_LITERAL: tuple[tuple[str, int], ...] = (
+    ("大后天", 3),
+    ("后天", 2),
+    ("明天", 1),
+    ("今天", 0),
+    ("今日", 0),
+)
+_WEATHER_DAYS_N_RE = re.compile(r"未来\s*(\d{1,2})\s*天(?!后)")
+_WEATHER_DAYS_AFTER_RE = re.compile(r"(\d{1,2})\s*天后")
+
+
+def _extract_weather_days(user_input: str) -> int:
+    """抽取天气查询的日期语义，返回距今天数（0 = 今天/实时）。
+
+    输入通常是 _normalize_weather_time 的 LLM 改写结果（如「未来7天」「2天后」「今天」），
+    少数情况下（LLM 调用失败）会收到用户原文，此时字面量兜底匹配仍能识别「明天/后天/大后天」。
+    """
+    match = _WEATHER_DAYS_N_RE.search(user_input)
+    if match:
+        n = int(match.group(1))
+        return max(1, min(7, n))
+    match = _WEATHER_DAYS_AFTER_RE.search(user_input)
+    if match:
+        n = int(match.group(1))
+        return max(1, min(7, n))
+    for keyword, days in _WEATHER_DAYS_LITERAL:
+        if keyword in user_input:
+            return days
+    return 0
+
+
+# LLM 改写 prompt：把口语化时间表达（"未来一周/下周/半个月/这周末"）归一化为
+#   `今天` / `未来N天` / `N天后` 三种标准形式，供 _extract_weather_days 解析。
+WEATHER_TIME_NORMALIZE_PROMPT = """你是天气查询的时间语义规范化器。
+
+把用户输入里的口语化时间表达改写成下面三种标准形式之一，
+**只输出标准时间标记本身，不要输出其他任何内容（不带城市名、不带"天气"字、不要引号、不要解释）**：
+
+- `今天` —— 实时/今天天气
+- `未来N天` —— 未来 N 天预报（N ∈ [1, 7]）
+- `N天后` —— 未来第 N 天天气（N ∈ [1, 7]）
+
+## 转换规则
+- 默认/无时间词 → `今天`
+- 「明天/明日」→ `1天后`
+- 「后天」→ `2天后`
+- 「大后天」→ `3天后`
+- 「今天/今日」→ `今天`
+- 「未来N天/N天天气/N天天气」→ `未来N天`（N ∈ [1, 7]）
+- 「下周/这周/本周/这周末/未来一周/未来两周」→ `未来7天`（上限 7 天）
+- 「半个月/下个月/下季度/明年」→ `未来7天`（超过上限，clamp 到 7）
+
+## 示例
+- "北京未来一周的天气" → `未来7天`
+- "北京下周天气怎么样" → `未来7天`
+- "北京这周末" → `未来3天`
+- "北京未来半个月" → `未来7天`
+- "北京后天天气" → `2天后`
+- "北京今天的天气" → `今天`
+- "北京天气怎么样" → `今天`
+
+## 用户输入
+{user_input}
+
+## 标准时间标记（只输出标记本身）
+"""
+
+
+async def _normalize_weather_time(user_input: str) -> str:
+    """用 LLM 把口语化时间表达改写为标准时间标记（今天/未来N天/N天后）。
+
+    任何「下周/这周末/半个月/未来一周」之类表达都由 LLM 理解并归一化，
+    _extract_weather_days 只负责解析数字，避免在代码里写死中文数字与周单位映射。
+
+    LLM 调用失败或输出异常时回退原文，让 _extract_weather_days 的字面量兜底
+    （「明天/后天/大后天」仍能识别）；其它极端口语化表达无法识别时返回 0 = 实时。
+    """
+    from app.agent.llm_client import llm_client
+
+    try:
+        raw = (await llm_client.chat(
+            WEATHER_TIME_NORMALIZE_PROMPT.format(user_input=user_input)
+        )).strip()
+    except Exception as e:
+        logger.warning(f"天气时间规范化 LLM 调用失败，回退原文: {e}")
+        return user_input
+
+    if not raw:
+        return user_input
+
+    # LLM 可能顺带输出多余文字（"标准时间标记：未来7天"），用正则取核心标记
+    match_n = re.search(r"未来\s*(\d{1,2})\s*天", raw)
+    if match_n:
+        return f"未来{match_n.group(1)}天"
+    match_after = re.search(r"(\d{1,2})\s*天后", raw)
+    if match_after:
+        return f"{match_after.group(1)}天后"
+    if "今天" in raw or "今日" in raw:
+        return "今天"
+    # 无法解析则回退原文（让字面量兜底匹配明天/后天/大后天）
+    return user_input
+
+
 async def weather_node(state: AgentState) -> dict:
-    """天气查询节点（LLM 抽取城市 + 确定性 API 调用）"""
+    """天气查询节点（LLM 抽取城市 + 确定性 API 调用）
+
+    支持实时天气与未来 1-7 天预报；当用户输入未提及城市但本会话上一轮查过天气时，
+    自动复用上轮城市（context.last_weather_city）。
+    """
     user_input = state["user_input"]
+    context = state.get("context") or {}
     city = await _extract_city(user_input)
+    if not city:
+        # 复用上轮天气查询的城市（追问场景）
+        city = context.get("last_weather_city", "")
     if not city:
         return {
             "result": {
@@ -695,13 +1086,38 @@ async def weather_node(state: AgentState) -> dict:
         }
 
     tool = WeatherTool()
-    result = await tool.execute(city)
-    if result["status"] == "ok":
-        result["message"] = (
-            f"{result['city']}当前天气：{result['weather']}，气温{result['temp']}°C，"
-            f"体感{result['feels_like']}°C，{result['wind_dir']}{result['wind_scale']}级，"
-            f"湿度{result['humidity']}%"
-        )
+    # 时间语义 LLM 改写：把"未来一周/下周/半个月"等口语化表达归一化为
+    # 标准形式，再交给 _extract_weather_days 解析数字，避免在代码里写死中文数字映射。
+    normalized_time = await _normalize_weather_time(user_input)
+    days = _extract_weather_days(normalized_time)
+    if days > 0:
+        result = await tool.forecast(city, days)
+        if result["status"] == "ok":
+            forecast_lines = [
+                f"{item['date']}：{item['text_day']}，{item['temp_min']}~{item['temp_max']}°C"
+                for item in result["forecast"]
+            ]
+            result["message"] = (
+                f"{result['city']}未来 {days} 天天气：\n" + "\n".join(forecast_lines)
+            )
+    else:
+        result = await tool.execute(city)
+        if result["status"] == "ok":
+            result["message"] = (
+                f"{result['city']}当前天气：{result['weather']}，气温{result['temp']}°C，"
+                f"体感{result['feels_like']}°C，{result['wind_dir']}{result['wind_scale']}级，"
+                f"湿度{result['humidity']}%"
+            )
+
+    # 抽到城市后写回 context，用于下一轮追问（如「后天呢？」）
+    if result["status"] == "ok" and result.get("city"):
+        try:
+            await session_memory.update_context(state["session_id"], {
+                "last_weather_city": result["city"],
+            })
+        except Exception as e:
+            logger.warning(f"写入 last_weather_city 失败: {e}")
+
     return {"result": result, "agent_name": "weather_tool"}
 
 
@@ -950,8 +1366,11 @@ def route_after_capability_understanding(state: AgentState) -> str:
         "profile": "profile_capability_node", "assistant": "profile_capability_node",
         "permissions": "profile_capability_node",
         "business_trip": "business_trip_node",
+        "ota": "ota_node",
         "database": "data_node",
         "knowledge": "knowledge_node",
+        "time": "time_node",
+        "weather": "weather_node",
     }
     return handlers.get(definition.handler if definition else "", "unavailable_capability_node")
 
@@ -1002,6 +1421,7 @@ def build_graph():
     g.add_node("my_orders_node", _with_progress("正在查询可访问订单", my_orders_node))
     g.add_node("profile_capability_node", _with_progress("正在读取实时个人资料", profile_capability_node))
     g.add_node("business_trip_node", _with_progress("正在等待确认", business_trip_node))
+    g.add_node("ota_node", _with_progress("正在查询票务...", ota_node))
     g.add_node("unavailable_capability_node", unavailable_capability_node)
     g.add_node("plan_capabilities", _with_progress("正在按业务能力执行", plan_capabilities_node))
     g.add_node("data_node", _with_progress("正在生成 SQL 并查询数据库...", data_node))
@@ -1045,6 +1465,9 @@ def build_graph():
             "my_orders_node": "my_orders_node",
             "profile_capability_node": "profile_capability_node",
             "business_trip_node": "business_trip_node",
+            "ota_node": "ota_node",
+            "time_node": "time_node",
+            "weather_node": "weather_node",
             "unavailable_capability_node": "unavailable_capability_node",
             "need_input_node": "need_input_node",
             "save_history": "save_history",
@@ -1082,7 +1505,7 @@ def build_graph():
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "my_orders_node", "business_trip_node", "unavailable_capability_node", "plan_capabilities"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "my_orders_node", "business_trip_node", "ota_node", "unavailable_capability_node", "plan_capabilities"):
         g.add_edge(node, "save_history")
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)
