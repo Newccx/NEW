@@ -149,3 +149,188 @@ async def handle_business_trip(
         status=result.status, capability=request.capability, message=result.message,
         data=result.data, trace_id=trace_id,
     )
+
+
+async def handle_ota_trip(
+    request: CapabilityRequest,
+    user_id: int,
+    trace_id: str | None,
+    confirm: bool = False,
+    request_id: str = "",
+    selected_option_ids: list[str] | None = None,
+    progress_callback=None,
+) -> CapabilityResult:
+    """OTA 行程两阶段处理：plan 生成方案 → confirm 用户确认后真下单。
+
+    仿 handle_business_trip 的两阶段模式：
+    - confirm=False + 无 request_id → 第一阶段：调 ota_coordinator_client.plan()
+      返回 waiting_confirm 结果（前端据此渲染 option 卡片）
+    - confirm=True + 有 request_id → 第二阶段：调 ota_coordinator_client.confirm()
+      把 selected_option_ids 一起回传，ota-coordinator 真正出票/预订
+
+    Args:
+        request: 能力请求（含 capability 字段，标识 book_flight/book_train/book_hotel/book_trip）
+        user_id: 当前用户 ID（用于 confirm 阶段身份校验）
+        trace_id: 链路追踪 ID（X-Trace-Id header）
+        confirm: 是否为第二阶段确认调用
+        request_id: 第一阶段返回的待确认 ID（confirm=True 时必传）
+        selected_option_ids: 用户在前端选中的 option_id 列表
+        progress_callback: 可选 SSE 进度回调；第一阶段会推送 need_confirm 事件
+    """
+    # 第二阶段：用户已在前端选定方案，确认下单
+    if confirm:
+        if not request_id:
+            return CapabilityResult(
+                status="denied", capability=request.capability,
+                message="缺少确认请求 ID，请重新发起行程方案",
+                data={"error_code": "MISSING_REQUEST_ID"},
+                trace_id=trace_id,
+            )
+        from app.services.ota_coordinator_client import ota_coordinator_client
+        result = await ota_coordinator_client.confirm(
+            request_id=request_id,
+            user_id=user_id,
+            trace_id=trace_id,
+            selected_option_ids=selected_option_ids or [],
+            progress_callback=progress_callback,
+        )
+        # ── 阶段 4：Saga 集成 ──
+        # 第一阶段 reserve 完成或部分失败时同步 TripContext / 订单记录。
+        # 成功订单落库（KEEP_SUCCESS）；失败订单保留 status=FAILED，不自动撤销。
+        try:
+            await _sync_trip_after_confirm(
+                result, request, user_id, request_id, trace_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).warning(
+                "handle_ota_trip: Saga 同步失败（非致命） request_id=%s err=%s",
+                request_id, exc,
+            )
+        return CapabilityResult(
+            status=result.status, capability=request.capability,
+            message=result.message, data=result.data, trace_id=trace_id,
+        )
+
+    # 第一阶段：生成行程方案
+    # user_input 由 langgraph_flow 的 ota_node 注入到 state；此处从 entities 兜底拿
+    user_input = request.entities.get("_user_input") if isinstance(request.entities, dict) else ""
+    if not user_input:
+        return CapabilityResult(
+            status="error", capability=request.capability,
+            message="行程方案生成缺少用户输入",
+            data={"error_code": "MISSING_USER_INPUT"},
+            trace_id=trace_id,
+        )
+    from app.services.ota_coordinator_client import ota_coordinator_client
+    result = await ota_coordinator_client.plan(
+        user_input=user_input,
+        capability_id=request.capability,
+        user_id=user_id,
+        trace_id=trace_id,
+        progress_callback=progress_callback,
+    )
+    return CapabilityResult(
+        status=result.status, capability=request.capability,
+        message=result.message, data=result.data, trace_id=trace_id,
+    )
+
+
+# ─────────────────────────── 阶段 4：Saga 同步辅助 ───────────────────────────
+
+async def _sync_trip_after_confirm(
+    result, request: CapabilityRequest, user_id: int,
+    request_id: str, trace_id: str | None,
+) -> None:
+    """在 confirm 之后同步 TripContext / TripOrder / Saga 状态。
+
+    协议：
+    - result.data 含 ``trip_id`` 时按 trip_id 同步；否则用 request_id 作为代理。
+    - result.data 含 ``orders`` 列表（每项含 order_id / task_id / capability /
+      leg / status / provider_order_id / amount）时逐条 record_order。
+    - result.status == "partial_failure" 时触发 compensate；保留已成功订单。
+    """
+    from app.orchestrator.trip_orchestrator import TripOrchestrator
+    from app.orchestrator.trip_context import TripOrder
+    from app.services.trip_context_repository import (
+        load_trip_context,
+        record_order,
+        update_workflow_state,
+    )
+
+    data = getattr(result, "data", None) or {}
+    if not isinstance(data, dict):
+        return
+
+    trip_id = str(data.get("trip_id") or request_id or "").strip()
+    if not trip_id:
+        return  # 没有 trip_id 则跳过（OTA 单点订票不会触发 Saga）
+
+    # 记录所有订单（包括成功的 RESERVED 和失败的 FAILED，KEEP_SUCCESS 原则）。
+    orders_raw = data.get("orders") or []
+    for item in orders_raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            order = TripOrder(
+                order_id=str(item.get("order_id") or item.get("provider_order_id") or ""),
+                task_id=str(item.get("task_id") or ""),
+                capability=str(item.get("capability") or request.capability),
+                leg=item.get("leg"),
+                status=str(item.get("status") or "RESERVED"),
+                provider_order_id=item.get("provider_order_id"),
+                amount=item.get("amount"),
+            )
+        except Exception:
+            continue
+        if not order.order_id:
+            continue
+        try:
+            await record_order(trip_id, order, detail=item)
+        except Exception:
+            # 订单记录失败不影响主流程，吞掉
+            continue
+
+    # Saga 推进 / 补偿。
+    orchestrator = TripOrchestrator(_RepoAdapter())
+    ctx = await load_trip_context(trip_id)
+    if ctx is None:
+        return
+
+    if getattr(result, "status", "") == "partial_failure":
+        failed_task_id = str(data.get("failed_task_id") or "")
+        if failed_task_id:
+            await orchestrator.compensate(trip_id, failed_task_id)
+    else:
+        # 全部成功：把 workflow_state 推到下一阶段（VERIFIED 或 COMPLETED 由调用方决定）。
+        if ctx.workflow_state in {"VERIFY_ORDERS"}:
+            await orchestrator.transition_to(trip_id, "COMPLETED", note="all_orders_confirmed")
+
+
+class _RepoAdapter:
+    """TripOrchestrator 期待的仓储协议适配器。
+
+    当前只暴露 confirm 路径需要的最小方法（load / update_workflow_state /
+    mark_task_done / record_order / update_trip_context）。
+    """
+
+    async def load_trip_context(self, trip_id: str):
+        from app.services.trip_context_repository import load_trip_context
+        return await load_trip_context(trip_id)
+
+    async def update_workflow_state(self, trip_id: str, new_state: str) -> bool:
+        from app.services.trip_context_repository import update_workflow_state
+        return await update_workflow_state(trip_id, new_state)
+
+    async def mark_task_done(self, trip_id: str, task_id: str,
+                             status: str, result_data=None) -> bool:
+        from app.services.trip_context_repository import mark_task_done
+        return await mark_task_done(trip_id, task_id, status, result_data)
+
+    async def record_order(self, trip_id: str, order, detail=None) -> None:
+        from app.services.trip_context_repository import record_order
+        await record_order(trip_id, order, detail)
+
+    async def update_trip_context(self, trip_id: str, ctx) -> bool:
+        from app.services.trip_context_repository import update_trip_context
+        return await update_trip_context(trip_id, ctx)

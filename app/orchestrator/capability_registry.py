@@ -53,4 +53,14 @@ registry = CapabilityRegistry((
     CapabilityDefinition(
         name="query_knowledge", required_entities=("question",), handler="knowledge",
     ),
+    # ── 实时工具能力：零 LLM 成本的确定性工具 ──
+    # 城市等参数由对应 worker 节点自行抽取，故不在主协议 required_entities 中约束。
+    CapabilityDefinition(name="get_current_time", handler="time"),
+    CapabilityDefinition(name="query_weather", handler="weather"),
+    # ── OTA 票务能力：识别到订票/查票意图后，转发到 ota-coordinator 编排多智能体查询 ──
+    # 参数抽取由 ota-coordinator 负责，主服务只做意图识别 + 转发，故 required_entities 为空。
+    CapabilityDefinition(name="book_flight", handler="ota"),
+    CapabilityDefinition(name="book_train", handler="ota"),
+    CapabilityDefinition(name="book_hotel", handler="ota"),
+    CapabilityDefinition(name="book_trip", handler="ota"),
 ))

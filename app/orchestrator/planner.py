@@ -94,6 +94,8 @@ CAPABILITY_CLASSIFY_PROMPT = """你是企业业务能力识别器。根据对话
 可用能力及必填实体：
 {capabilities}
 
+时间语义边界：用户询问天气时，无论问的是当前/今天、明天、后天，还是「未来 N 天」「N 天后」，统一输出 query_weather（worker 节点会按日期语义分发到实时或预报接口，1-7 天内均覆盖）。
+
 语义边界：只有用户明确询问“你是谁”“你是什么助手”“你能做什么”时才选择 describe_assistant。用户说“以后叫我X”“请叫我X”“我叫X”时选择 set_preferred_name 并提取 preferred_name；问“我是谁”“你应该叫我什么/啥”时选择 get_my_profile。问候、闲聊、质疑、纠错、追问、情绪表达，以及“你可以查询天气吗”这类具体能力问题，一律选择 chat，绝不能选择 describe_assistant。用户问自己的权限时选择 get_my_permissions。不得把“你”和“我”混为同一能力。
 
 对话历史：

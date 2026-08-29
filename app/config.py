@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     session_ttl: int = 86400        # 会话过期时间（秒），默认 24 小时
     session_max_messages: int = 50  # 会话消息保留上限
 
+    # OTA 草稿 / TripContext 配置
+    draft_ttl: int = 1800           # OTA 多轮草稿 TTL（秒），默认 30 分钟
+    trip_context_ttl: int = 7200    # TripContext TTL（秒），默认 2 小时；MySQL 是权威源
+
     # Milvus 向量数据库配置
     milvus_host: str = "172.177.3.43"
     milvus_port: int = 19530

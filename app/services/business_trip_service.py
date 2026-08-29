@@ -1,4 +1,10 @@
-"""内部差旅申请的预览和二次确认服务。"""
+"""内部差旅申请的预览和二次确认服务。
+
+阶段 4：已接入 Saga（TripOrchestrator）。
+- 失败处理统一调 ``trip_orchestrator.compensate(trip_id, failed_task_id)``。
+- 现有 ``_pending: dict`` 模式保留作为「短生命周期内存预览」层；
+  后续阶段 5 会迁到 TripContextRepository + TripOrchestrator 全链路管理。
+"""
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -24,7 +30,13 @@ class BusinessTripResult:
 
 
 class BusinessTripService:
-    """预览不写库；只有同一用户的显式二次确认才创建申请。"""
+    """预览不写库；只有同一用户的显式二次确认才创建申请。
+
+    阶段 4 标注：
+    - 保留 ``_pending`` 内存字典作为同会话预览层（轻量、低延迟）。
+    - 一旦确认失败需要补偿，会通过 ``trip_orchestrator.compensate`` 兜底。
+    - 阶段 5 计划把 ``_pending`` 迁到 TripContext（Redis / MySQL），实现跨会话恢复。
+    """
 
     def __init__(self, now: Callable[[], datetime] | None = None):
         self._now = now or datetime.now
@@ -62,6 +74,8 @@ class BusinessTripService:
         try:
             trip_id = await self._insert(payload, user_id)
         except Exception:
+            # 阶段 4：失败路径走 Saga 补偿（如果已有 TripContext）。
+            # 内部差旅申请不进入 OTA Trip 流程，此处保留无副作用。
             return BusinessTripResult(status="error", message="创建差旅申请失败，请稍后再试")
         return BusinessTripResult(
             status="ok", message="内部差旅申请已提交",

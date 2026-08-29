@@ -76,6 +76,8 @@ class Orchestrator:
         user_info: dict | None = None,
         confirm: bool = False,
         confirmation_request_id: str = "",
+        capability: str | None = None,
+        selected_option_ids: list[str] | None = None,
     ) -> dict:
         """处理用户请求（基于 LangGraph 图执行）
 
@@ -88,6 +90,10 @@ class Orchestrator:
             progress_callback: 进度回调（可选，流式输出时由各图节点调用）
             stream_callback: 用户可见回答 token 回调（可选）
             user_info: 用户完整信息（含 roles/is_super_admin，供 Policy Engine 做 RBAC 判定）
+            confirm: 第二阶段确认标记（OTA 行程二次确认时为 True）
+            confirmation_request_id: 待确认请求 ID
+            capability: 强制指定业务能力（透传到 capability_request.capability）
+            selected_option_ids: 用户选中的 OTA option_id 列表（confirm 阶段透传）
 
         Returns:
             dict: 执行结果
@@ -117,6 +123,7 @@ class Orchestrator:
             "stream_callback": stream_callback,
             "confirm": confirm,
             "confirmation_request_id": confirmation_request_id,
+            "selected_option_ids": selected_option_ids or [],
         }
 
         try:

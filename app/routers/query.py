@@ -129,11 +129,18 @@ async def natural_language_query_stream(
     intent: str = "",
     confirm: bool = False,
     request_id: str = "",
+    capability: str = "",
+    option_id: str = "",
 ):
     """SSE 流式查询 — 分阶段实时输出查询进度，最后返回结果
 
     图执行期间通过 progress_callback 把各阶段进度推送给客户端；
     结果结构与 POST /query 一致，前端按标准 Markdown 渲染。
+
+    阶段 2 OTA 行程新增参数：
+    - confirm=true + request_id：第二阶段确认（走 ota_coordinator_client.confirm）
+    - capability：强制指定业务能力（透传到 capability_request）
+    - option_id：用户选中的 option_id（多选用逗号分隔；单选时直接传字符串）
     """
     import asyncio
     import json
@@ -142,6 +149,11 @@ async def natural_language_query_stream(
     tenant_id = user_info.get("tenant_id", 1)
     sid = session_id or str(uuid.uuid4())
     stream_trace_id = str(uuid.uuid4())
+
+    # option_id 支持多选（逗号分隔）；空字符串视为「按默认方案」
+    selected_option_ids: list[str] = []
+    if option_id:
+        selected_option_ids = [seg.strip() for seg in option_id.split(",") if seg.strip()]
 
     # 提取用户数据权限（行级安全）
     user_permissions = {
@@ -165,9 +177,12 @@ async def natural_language_query_stream(
         # 队列：图执行期间，进度回调把事件放入队列，生成器逐条以 SSE 推送
         queue: asyncio.Queue = asyncio.Queue()
 
-        async def progress(message: str) -> None:
-            """进度回调，由图节点调用"""
-            await queue.put({"type": "progress", "message": message})
+        async def progress(event: dict | str) -> None:
+            """执行链路回调：透传后端已实际发生的结构化事件。"""
+            if isinstance(event, dict):
+                await queue.put(event)
+                return
+            await queue.put({"type": "progress", "action": str(event), "detail": ""})
 
         async def token_stream(content: str) -> None:
             """用户可见回答 token 回调，逐片段推送到 SSE。"""
@@ -188,6 +203,8 @@ async def natural_language_query_stream(
                     user_info=user_info,
                     confirm=confirm,
                     confirmation_request_id=request_id,
+                    capability=capability or None,
+                    selected_option_ids=selected_option_ids,
                 )
                 # 持久化：保存助手回复（数据用标准 Markdown 表格，与 POST /query 一致）
                 try:

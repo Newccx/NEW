@@ -193,10 +193,36 @@ async def index():
         .process-status { margin-left: auto; color: var(--muted); font-size: 11px; font-weight: 500; }
         .assistant-process.is-error { border-color: rgba(217,91,100,.3); background: #fff8f8; }
         .assistant-process.is-error summary { color: #b91c1c; }
+        /* 阶段 4：差旅编排进度条（workflow_state checklist） */
+        .workflow-checklist { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(247,250,255,.7); }
+        .workflow-checklist .workflow-title { color: var(--blue-dark); font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+        .workflow-checklist .workflow-steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); gap: 6px 10px; }
+        .workflow-checklist .workflow-step { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+        .workflow-checklist .workflow-step .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+        .workflow-checklist .workflow-step.done .dot { background: var(--green); }
+        .workflow-checklist .workflow-step.active .dot { background: var(--blue); box-shadow: 0 0 0 3px rgba(47,102,246,.18); }
+        .workflow-checklist .workflow-step.done { color: var(--green); }
+        .workflow-checklist .workflow-step.active { color: var(--blue-dark); font-weight: 700; }
+        .workflow-checklist.is-failure .workflow-title { color: #b91c1c; }
+        .workflow-checklist.is-done .workflow-title { color: var(--green); }
+        .workflow-checklist .workflow-orders { margin-top: 8px; padding: 6px 8px; border-radius: 6px; font-size: 11px; line-height: 1.6; }
+        .workflow-checklist .workflow-orders.keep { background: rgba(30,157,100,.08); color: #166534; }
+        .workflow-checklist .workflow-orders.failed { background: rgba(217,91,100,.10); color: #b91c1c; }
+        .workflow-checklist .workflow-orders ul { margin: 4px 0 0; padding-left: 18px; }
+        .workflow-checklist .workflow-options { margin-top: 6px; color: var(--muted); font-size: 11px; }
         .process-body { padding: 0 12px 10px; border-top: 1px solid rgba(151,166,193,.22); }
         .process-steps { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-        .process-step { padding: 3px 0 3px 2px; }
-        .process-step:last-child { color: var(--text); font-weight: 600; }
+        .process-step { padding: 7px 0 8px 2px; }
+        .process-step + .process-step { border-top: 1px dashed rgba(151,166,193,.22); }
+        .process-step-action { display: block; color: var(--text); font-weight: 650; }
+        .process-step-detail { display: block; margin-top: 3px; color: var(--muted); line-height: 1.55; white-space: pre-wrap; }
+        .process-step-meta { display: block; margin-top: 3px; color: var(--faint); font-size: 11px; }
+        .process-step.is-failed .process-step-action { color: #b91c1c; }
+        .process-step-block { margin-top: 6px; padding: 6px 10px; border-left: 3px solid rgba(99,140,210,.55); background: rgba(99,140,210,.06); border-radius: 4px; }
+        .process-step-block.is-error { border-left-color: #b91c1c; background: rgba(185,28,28,.08); }
+        .process-step-block summary { cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 600; user-select: none; }
+        .process-step-block[open] summary { margin-bottom: 4px; }
+        .process-step-pre { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; color: var(--text); white-space: pre-wrap; word-break: break-all; max-height: 320px; overflow: auto; }
         .answer-block { margin-top: 0; padding-top: 2px; border-top: 1px solid rgba(151,166,193,.22); }
         .answer-label { margin: 0 0 4px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; }
         .content p { margin: 0 0 .78em; }
@@ -820,7 +846,151 @@ async def index():
             if (data.status === 'error' || data.status === 'clarify') {
                 return '<div class="error-msg">' + escapeHtml(data.message || '\u62b1\u6b49\uff0c\u65e0\u6cd5\u5904\u7406\u60a8\u7684\u8bf7\u6c42') + '</div>';
             }
-            return formatMarkdown(assistantRawText(data));
+            if (data.status === 'waiting_confirm') return formatOtaConfirm(data);
+            // \u9636\u6bb5 4\uff1aTripContext.workflow_state 13 \u6b65\u9aa4 checklist \u6e32\u67d3\u3002
+            // PARTIAL_FAILURE \u7ea2\u5b57\u5c55\u793a\u5df2\u6210\u529f + \u5931\u8d25\u8ba2\u5355\u660e\u7ec6\uff1b\u5176\u4ed6\u72b6\u6001\u6309\u6b65\u9aa4\u6253\u52fe\u3002
+            const checklist = formatWorkflowChecklist(data);
+            return checklist + formatMarkdown(assistantRawText(data));
+        }
+
+        // \u9636\u6bb5 4\uff1a\u5dee\u65c5\u7f16\u6392\u8fdb\u5ea6\u6761\uff0813 \u4e2a\u6b63\u5e38\u6001\u6b65\u9aa4 + \u5f02\u5e38\u6001 PARTIAL_FAILURE\uff09\u3002
+        const WORKFLOW_STEPS = [
+            { key: 'UNDERSTAND_REQUEST',  label: '\u7406\u89e3\u8bf7\u6c42' },
+            { key: 'CHECK_REQUIRED_INFO', label: '\u8865\u5168\u4fe1\u606f' },
+            { key: 'PLAN_TRIP',           label: '\u89c4\u5212\u884c\u7a0b' },
+            { key: 'SEARCH_OUTBOUND',     label: '\u67e5\u53bb\u7a0b' },
+            { key: 'SEARCH_HOTEL',        label: '\u67e5\u9152\u5e97' },
+            { key: 'SEARCH_RETURN',       label: '\u67e5\u8fd4\u7a0b' },
+            { key: 'COMPARE_OPTIONS',     label: '\u5bf9\u6bd4\u9009\u9879' },
+            { key: 'WAIT_USER_CONFIRM',   label: '\u7b49\u5f85\u786e\u8ba4' },
+            { key: 'RESERVE_OUTBOUND',    label: '\u9884\u8ba2\u53bb\u7a0b' },
+            { key: 'RESERVE_HOTEL',       label: '\u9884\u8ba2\u9152\u5e97' },
+            { key: 'RESERVE_RETURN',      label: '\u9884\u8ba2\u8fd4\u7a0b' },
+            { key: 'CONFIRM_BOOKINGS',    label: '\u786e\u8ba4\u8ba2\u5355' },
+            { key: 'VERIFY_ORDERS',       label: '\u6838\u5bf9\u8ba2\u5355' }
+        ];
+        function formatWorkflowChecklist(data) {
+            if (!data || !data.workflow_state) return '';
+            const state = String(data.workflow_state);
+            const idx = WORKFLOW_STEPS.findIndex(step => step.key === state);
+            const isFailure = state === 'PARTIAL_FAILURE' || state === 'FAILED' || state === 'CANCELLED';
+            const isDone = state === 'COMPLETED';
+            let html = '<div class="workflow-checklist' + (isFailure ? ' is-failure' : '') + (isDone ? ' is-done' : '') + '"><div class="workflow-title">\u5dee\u65c5\u8fdb\u5ea6</div><ol class="workflow-steps">';
+            WORKFLOW_STEPS.forEach((step, i) => {
+                let cls = 'workflow-step';
+                if (isDone) cls += ' done';
+                else if (i < idx) cls += ' done';
+                else if (i === idx && !isFailure) cls += ' active';
+                html += '<li class="' + cls + '"><span class="dot"></span><span class="label">' + step.label + '</span></li>';
+            });
+            html += '</ol>';
+            // PARTIAL_FAILURE \u7ea2\u5b57\u660e\u7ec6\uff1a\u5df2\u6210\u529f + \u5931\u8d25\u8ba2\u5355
+            if (state === 'PARTIAL_FAILURE') {
+                const orders = Array.isArray(data.orders) ? data.orders : [];
+                const keep = orders.filter(o => o && (o.status === 'RESERVED' || o.status === 'CONFIRMED' || o.status === 'ISSUED'));
+                const failed = orders.filter(o => o && o.status === 'FAILED');
+                if (keep.length) {
+                    html += '<div class="workflow-orders keep"><strong>\u5df2\u9884\u8ba2\uff08\u4fdd\u7559\uff09\uff1a</strong><ul>';
+                    keep.forEach(o => { html += '<li>' + escapeHtml(o.summary || o.order_id || '\u8ba2\u5355') + '</li>'; });
+                    html += '</ul></div>';
+                }
+                if (failed.length) {
+                    html += '<div class="workflow-orders failed"><strong>\u9884\u8ba2\u5931\u8d25\uff1a</strong><ul>';
+                    failed.forEach(o => { html += '<li>' + escapeHtml(o.summary || o.order_id || '\u8ba2\u5355') + '</li>'; });
+                    html += '</ul></div>';
+                }
+                const options = Array.isArray(data.options) ? data.options : [];
+                if (options.length) {
+                    html += '<div class="workflow-options"><strong>\u53ef\u9009\u52a8\u4f5c\uff1a</strong><ul>';
+                    options.forEach(o => { html += '<li>' + escapeHtml(o.label || JSON.stringify(o)) + '</li>'; });
+                    html += '</ul></div>';
+                }
+            }
+            html += '</div>';
+            return html;
+        }
+        function formatOtaConfirm(data) {
+            // OTA \u884c\u7a0b\u786e\u8ba4\u5361\u7247\uff1a\u6e32\u67d3 plan \u6b65\u9aa4\u5217\u8868\uff08\u6298\u53e0\uff09+ option \u5355\u9009\u5361\u7247
+            // + \u786e\u8ba4/\u53d6\u6d88\u6309\u94ae\uff1b\u70b9\u51fb\u786e\u8ba4\u628a request_id + capability + \u9009\u4e2d option_id
+            // \u5199\u5165 window._pendingConfirm\uff0c\u7531 send() \u62fc\u5230\u4e0b\u4e00\u6b21 /query/stream \u8bf7\u6c42\u4e0a\u3002
+            const plan = (data && data.data && data.data.plan) || {};
+            const options = (data && data.data && data.data.options) || [];
+            const legs = (data && data.data && data.data.leg_summaries) || [];
+            const requestId = (data && data.data && data.data.request_id) || '';
+            const capability = data && data.capability || 'book_trip';
+            const msg = (data && data.message) || '\u5df2\u751f\u6210\u884c\u7a0b\u65b9\u6848\uff0c\u8bf7\u9009\u62e9\u540e\u786e\u8ba4';
+
+            // \u628a\u53ef\u9009\u9879\u5199\u8fdb\u5168\u5c40\uff0c\u4f9b send() \u53d6\u7528\uff08display_index 1-based\uff09
+            window._lastPresentedOptions = options.map((opt, idx) => ({
+                display_index: idx + 1,
+                option_id: opt.option_id || opt.id || '',
+                leg: opt.leg || '',
+                summary: opt.summary || opt.title || '',
+            }));
+
+            // \u884c\u7a0b\u6982\u89c8\uff1a\u6bcf\u6bb5\u4e00\u884c\uff08\u822a\u73ed/\u8f66\u6b21/\u9152\u5e97\u7b80\u8ff0\uff09
+            const legsHtml = legs.length
+                ? '<ul class="ota-legs">' + legs.map((leg, i) => '<li><span class="ota-leg-idx">' + (i + 1) + '</span>' + escapeHtml(leg.summary || leg.title || JSON.stringify(leg)) + '</li>').join('') + '</ul>'
+                : '';
+
+            // plan \u6b65\u9aa4\u8be6\u60c5\uff08\u6298\u53e0\uff0c\u907f\u514d\u4e00\u6b21\u6027\u5c55\u5f00\u592a\u591a\u6587\u5b57\uff09
+            const planSteps = plan && Array.isArray(plan.steps) ? plan.steps : [];
+            const planDetails = planSteps.length
+                ? '<details class="ota-plan-details"><summary>\u884c\u7a0b\u6b65\u9aa4\uff08' + planSteps.length + '\uff09</summary><ol>' + planSteps.map(s => '<li>' + escapeHtml(s.title || s.name || JSON.stringify(s)) + '</li>').join('') + '</ol></details>'
+                : '';
+
+            // option \u5361\u7247\uff1a\u6bcf\u4e2a\u53ef\u9009\u9879\u4e00\u884c + \u5355\u9009 radio + \u6587\u6848\u6458\u8981
+            const optionsHtml = options.map((opt, idx) => {
+                const oid = escapeHtml(opt.option_id || opt.id || '');
+                const radioId = 'ota-opt-' + idx;
+                const summary = escapeHtml(opt.summary || opt.title || '');
+                const legLabel = opt.leg ? ' <span class="ota-opt-leg">[' + escapeHtml(opt.leg) + ']</span>' : '';
+                return '<label class="ota-option" for="' + radioId + '"><input type="radio" id="' + radioId + '" name="ota-option" value="' + oid + '"><span class="ota-opt-idx">' + (idx + 1) + '.</span>' + legLabel + '<span class="ota-opt-summary">' + summary + '</span></label>';
+            }).join('');
+
+            // \u6309\u94ae\uff1a\u70b9\u51fb\u786e\u8ba4\u65f6\u628a request_id/capability/option_id \u5199\u5230 window._pendingConfirm
+            const attr = escapeHtml(JSON.stringify({ request_id: requestId, capability: capability }));
+            const html = (
+                '<div class="ota-confirm">' +
+                    '<div class="ota-confirm-msg">' + escapeHtml(msg) + '</div>' +
+                    legsHtml +
+                    planDetails +
+                    (options.length ? '<div class="ota-options">' + optionsHtml + '</div>' : '<div class="ota-empty">\u65e0\u53ef\u9009\u65b9\u6848</div>') +
+                    '<div class="ota-confirm-actions">' +
+                        '<button class="send-btn" type="button" data-ota-confirm="' + attr + '" onclick="confirmOtaTrip(this)">\u786e\u8ba4\u5e76\u4e0b\u5355</button>' +
+                        '<button class="task-tab" type="button" data-ota-cancel="1" onclick="cancelOtaTrip(this)">\u53d6\u6d88</button>' +
+                    '</div>' +
+                '</div>'
+            );
+            return html;
+        }
+        async function confirmOtaTrip(btn) {
+            // \u7528\u6237\u5728\u786e\u8ba4\u5361\u7247\u4e0a\u70b9\u300c\u786e\u8ba4\u5e76\u4e0b\u5355\u300d\uff1a\u6293 request_id + capability + \u9009\u4e2d option_id
+            // \u5199\u5165 window._pendingConfirm\uff0csend() \u53d1\u8d77\u4e0b\u4e00\u8f6e\u8bf7\u6c42\u65f6\u62fc\u5230 URL
+            const meta = JSON.parse(btn.dataset.otaConfirm || '{}');
+            const box = btn.closest('.ota-confirm');
+            const checked = box && box.querySelector('input[name="ota-option"]:checked');
+            const selectedOptionId = checked ? checked.value : '';
+            window._pendingConfirm = {
+                request_id: meta.request_id || '',
+                capability: meta.capability || '',
+                option_id: selectedOptionId,
+            };
+            // \u5199\u5165\u8f93\u5165\u6846\u89e6\u53d1 send()\uff1b\u5360\u4f4d\u6587\u6848\u8ba9\u7528\u6237\u80fd\u770b\u5230\u300c\u786e\u8ba4\u4e2d\u300d
+            const input = document.getElementById('input');
+            if (input) {
+                input.value = selectedOptionId
+                    ? '\u5df2\u9009\u65b9\u6848 ' + selectedOptionId + '\uff0c\u8bf7\u786e\u8ba4\u4e0b\u5355'
+                    : '\u8bf7\u6309\u9ed8\u8ba4\u65b9\u6848\u786e\u8ba4\u4e0b\u5355';
+            }
+            if (typeof send === 'function') send();
+        }
+        function cancelOtaTrip(btn) {
+            // \u7528\u6237\u53d6\u6d88\u786e\u8ba4\uff1a\u6e05\u6389\u5f85\u786e\u8ba4\u4e0a\u4e0b\u6587\uff0c\u6062\u590d\u8f93\u5165\u6846
+            window._pendingConfirm = null;
+            window._lastPresentedOptions = null;
+            const box = btn && btn.closest('.ota-confirm');
+            if (box) box.innerHTML = '<div class="ota-cancelled">\u5df2\u53d6\u6d88\u884c\u7a0b\u65b9\u6848\u786e\u8ba4\u3002</div>';
         }
         function addMessageEl(role, content, extraClass, rawText, createdAt) {
             const div = document.createElement('div');
@@ -866,9 +1036,16 @@ async def index():
             }
             return streamingAssistant;
         }
-        function appendProcessStep(message) {
-            const value = String(message || '').trim();
-            if (!value) return;
+        function appendProcessStep(event) {
+            const trace = event && typeof event === 'object'
+                ? event
+                : { action: String(event || ''), detail: '' };
+            const action = String(trace.action || trace.message || '').trim();
+            const detail = String(trace.detail || '').trim();
+            const node = String(trace.node || '').trim();
+            const status = String(trace.status || 'completed').trim();
+            if (!action) return;
+            const value = [node, action, detail, status].join('|');
             const current = ensureStreamingAssistant();
             const panel = current.element.querySelector('.assistant-process');
             const steps = panel && panel.querySelector('.process-steps');
@@ -876,9 +1053,50 @@ async def index():
             const last = steps.lastElementChild;
             if (last && last.dataset.value === value) return;
             const item = document.createElement('li');
-            item.className = 'process-step';
+            item.className = 'process-step' + (status === 'failed' ? ' is-failed' : '');
             item.dataset.value = value;
-            item.textContent = value;
+            const actionEl = document.createElement('span');
+            actionEl.className = 'process-step-action';
+            actionEl.textContent = action;
+            item.appendChild(actionEl);
+            if (detail) {
+                const detailEl = document.createElement('span');
+                detailEl.className = 'process-step-detail';
+                detailEl.textContent = detail;
+                item.appendChild(detailEl);
+            }
+            // 调用目标 / 耗时
+            const metaParts = [];
+            if (node) metaParts.push('节点：' + node);
+            if (trace.target) metaParts.push('调用：' + trace.target);
+            if (typeof trace.duration_ms === 'number') metaParts.push('耗时：' + trace.duration_ms + 'ms');
+            if (metaParts.length) {
+                const metaEl = document.createElement('span');
+                metaEl.className = 'process-step-meta';
+                metaEl.textContent = metaParts.join(' ｜ ');
+                item.appendChild(metaEl);
+            }
+            // 输入 / 输出 / 错误（统一缩进块，便于用户看到完整明细）
+            const fmtBlock = (title, payload, isError) => {
+                if (payload === undefined || payload === null) return;
+                const block = document.createElement('details');
+                block.className = 'process-step-block' + (isError ? ' is-error' : '');
+                const summary = document.createElement('summary');
+                summary.textContent = title;
+                block.appendChild(summary);
+                const pre = document.createElement('pre');
+                pre.className = 'process-step-pre';
+                try {
+                    pre.textContent = JSON.stringify(payload, null, 2);
+                } catch (e) {
+                    pre.textContent = String(payload);
+                }
+                block.appendChild(pre);
+                item.appendChild(block);
+            };
+            fmtBlock('输入数据', trace.input);
+            fmtBlock('输出数据', trace.output);
+            fmtBlock('错误信息', trace.error, true);
             steps.appendChild(item);
             panel.querySelector('.process-count').textContent = '（' + steps.children.length + '）';
             panel.open = true;
@@ -891,7 +1109,7 @@ async def index():
             const failed = status === 'error';
             panel.classList.toggle('is-error', failed);
             panel.querySelector('.process-status').textContent = failed ? '处理失败' : '已完成';
-            panel.open = false;
+            panel.open = true;
         }
         function appendStreamingToken(content) {
             if (!content) return;
@@ -1054,6 +1272,15 @@ async def index():
         async function send() {
             const q = input.value.trim();
             if (!q) return;
+            // 阶段 2 OTA 行程确认：用户点确认卡片后会把 request_id/capability/option_id
+            // 写到 window._pendingConfirm；本次 send() 把它们拼到 URL 后立即清空
+            // （一次性，避免与正常聊天混淆）
+            const pendingConfirm = window._pendingConfirm || null;
+            window._pendingConfirm = null;
+            const confirmFlag = pendingConfirm ? 'true' : 'false';
+            const confirmRequestId = pendingConfirm && pendingConfirm.request_id ? pendingConfirm.request_id : '';
+            const confirmCapability = pendingConfirm && pendingConfirm.capability ? pendingConfirm.capability : '';
+            const confirmOptionId = pendingConfirm && pendingConfirm.option_id ? pendingConfirm.option_id : '';
             const intent = window._quickIntent || '';
             window._quickIntent = '';
             if (!activeSessionId) {
@@ -1071,7 +1298,7 @@ async def index():
             sendBtn.disabled = true;
             setThinking(text.thinking);
             try {
-                const url = API_QUERY_STREAM + '?question=' + encodeURIComponent(q) + '&session_id=' + encodeURIComponent(activeSessionId) + '&intent=' + encodeURIComponent(intent);
+                const url = API_QUERY_STREAM + '?question=' + encodeURIComponent(q) + '&session_id=' + encodeURIComponent(activeSessionId) + '&intent=' + encodeURIComponent(intent) + '&confirm=' + encodeURIComponent(confirmFlag) + '&request_id=' + encodeURIComponent(confirmRequestId) + '&capability=' + encodeURIComponent(confirmCapability) + '&option_id=' + encodeURIComponent(confirmOptionId);
                 const res = await fetch(url, { headers: authHeaders() });
                 if (!res.ok || !res.body) throw new Error('\u6d41\u5f0f\u8bf7\u6c42\u5931\u8d25\uff1a' + res.status);
                 const reader = res.body.getReader();
@@ -1080,12 +1307,33 @@ async def index():
                 let finalData = null;
                 const handleEvent = evt => {
                     if (evt.type === 'progress') {
-                        setThinking(normalizeThinking(evt.message));
-                        appendProcessStep(evt.message);
+                        setThinking(normalizeThinking(evt.action || evt.message));
+                        appendProcessStep(evt);
                     }
                     if (evt.type === 'token') {
                         hideThinking();
                         appendStreamingToken(evt.content);
+                    }
+                    if (evt.type === 'need_confirm') {
+                        // OTA 行程方案等待用户确认：把 need_confirm 事件伪装成
+                        // status='waiting_confirm' 的 result 喂给 formatResult，
+                        // 让其渲染确认卡片（plan/option 列表 + 确认/取消按钮）。
+                        appendProcessStep({
+                            node: 'ota_coordinator_client', action: '等待用户确认行程方案',
+                            detail: ('请确认后下单；可选项 ' + (Array.isArray(evt.options) ? evt.options.length : 0) + ' 个。'),
+                            status: 'completed',
+                        });
+                        finalData = {
+                            status: 'waiting_confirm',
+                            capability: evt.capability || 'book_trip',
+                            message: evt.message || '请选择行程方案后确认',
+                            data: {
+                                request_id: evt.request_id,
+                                plan: evt.plan,
+                                options: evt.options || [],
+                                leg_summaries: evt.leg_summaries || [],
+                            },
+                        };
                     }
                     if (evt.type === 'result') {
                         finalData = evt.data;

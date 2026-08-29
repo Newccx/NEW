@@ -23,6 +23,7 @@ from app.security.prompt_guard import prompt_guard
 from app.security.circuit_breaker import circuit_breaker_manager
 from app.security.audit import audit_logger
 from app.memory import session_memory
+from app.memory import ota_draft_memory
 from app.memory.task_memory import task_memory
 from app.memory.extractor import memory_extractor
 from app.memory.user_memory import user_memory
@@ -42,6 +43,14 @@ from app.tasks.planner import parse_plan_input, split_today, split_month, split_
 from app.tasks.service import get_workday_sets, create_task
 from app.policy.engine import evaluate_policy, PolicyDecision
 from app.services.permission_snapshot_service import permission_snapshot_service
+from app.orchestrator.trip_orchestrator import TripOrchestrator
+from app.services.trip_context_repository import (
+    load_trip_context,
+    update_workflow_state,
+    mark_task_done as repo_mark_task_done,
+    record_order as repo_record_order,
+    update_trip_context as repo_update_trip_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +75,7 @@ class AgentState(TypedDict, total=False):
     permission_snapshot: Any # 能力执行时读取的实时权限快照
     confirm: bool            # 二次确认标记
     confirmation_request_id: str # 待确认差旅预览请求 ID
+    selected_option_ids: list[str] # 用户选中的 OTA option_id 列表（confirm 时透传）
     requires_planning: bool  # 是否走多任务规划路径
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
@@ -74,7 +84,9 @@ class AgentState(TypedDict, total=False):
 
 
 async def _emit_progress(
-    state: AgentState, *, node: str, action: str, detail: str, status: str = "completed",
+    state: AgentState, *, node: str, action: str, detail: str = "", status: str = "completed",
+    input=None, output=None, target: str | None = None,
+    duration_ms: int | None = None, error: dict | None = None,
 ) -> None:
     """发送真实执行链路事件（如果配置了进度回调）。"""
     callback = state.get("progress_callback")
@@ -83,6 +95,8 @@ async def _emit_progress(
     try:
         await callback(execution_trace_event(
             node=node, action=action, detail=detail, status=status,
+            input=input, output=output, target=target,
+            duration_ms=duration_ms, error=error,
         ))
     except Exception as e:
         logger.warning(f"进度事件发送失败: {e}")
@@ -104,6 +118,12 @@ _OTA_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("book_hotel",  ("酒店", "住宿", "宾馆")),
 )
 
+# 「差旅申请」与「直接订票」是两个业务方向：差旅申请（create_business_trip_request，
+# 需 reason 事由、走审批流）与 OTA 直接订票（book_trip）不应被关键词兜底混为一谈。
+# 当 book_trip 关键词命中且同时出现这些申请语义信号词时，不做 OTA 兜底，
+# 返回 None 交由 LLM 识别为 create_business_trip_request。
+_TRIP_APPLICATION_SIGNALS: tuple[str, ...] = ("申请", "审批", "报批", "事由")
+
 
 # OTA 业务能力 → 必填字段 → 中文标签。用于把 missing_fields 转成用户可读的中文提示。
 _OTA_REQUIRED_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -121,12 +141,18 @@ def _match_ota_keyword(user_input: str) -> str | None:
     用于 LLM 不可用/识别失败时的关键词兜底路由，让「北京出差规划行程」
     这类口语化输入仍能进入 ota-coordinator。具体参数（城市/日期）由
     ota-coordinator 的 UserInputExtractor 负责抽取。
+
+    「差旅申请」是独立方向：book_trip 关键词命中但含申请语义信号词时
+    （如「我的差旅申请」「出差审批」），不拦截，返回 None 交 LLM 识别为
+    create_business_trip_request，避免把申请流程误路由到直接订票。
     """
     if not user_input:
         return None
     text = user_input.lower()
     for capability, keywords in _OTA_KEYWORDS:
         if any(kw in text for kw in keywords):
+            if capability == "book_trip" and any(sig in text for sig in _TRIP_APPLICATION_SIGNALS):
+                return None
             return capability
     return None
 
@@ -143,6 +169,100 @@ def _ota_missing_fields(capability: str, entities: dict) -> list[dict]:
         for field, label in required
         if not str(entities.get(field, "") or "").strip()
     ]
+
+
+def _looks_like_field_fill(user_input: str) -> bool:
+    """判断用户输入是否像「补字段」语义：短、不含 OTA 关键词、不含问号。
+
+    判据（保守优先，避免误吞新需求）：
+    - 1 ≤ 字符数 ≤ 30（避免整段文本被误吞）
+    - 不命中任何 OTA 关键词
+    - 不以「？」/「?」结尾（避免追问）
+    """
+    text = (user_input or "").strip()
+    if not text or len(text) > 30:
+        return False
+    if text.endswith("？") or text.endswith("?"):
+        return False
+    return _match_ota_keyword(text) is None
+
+
+async def _emit_trip_saga_event(trip_id: str, event: dict) -> None:
+    """阶段 4：把 LangGraph 节点事件翻译成 Saga 推进事件。
+
+    - 通过 TripOrchestrator.advance(trip_id, event) 推 workflow_state；
+    - 失败 / 异常仅记录，不阻塞主流程（与 OTA / 业务执行解耦）。
+    """
+    try:
+        orchestrator = TripOrchestrator(_LangGraphRepoAdapter())
+        await orchestrator.advance(trip_id, event)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "_emit_trip_saga_event: 推进失败（非致命） trip_id=%s event=%s err=%s",
+            trip_id, event.get("type"), exc,
+        )
+
+
+class _LangGraphRepoAdapter:
+    """LangGraph 上下文内的 TripOrchestrator 仓储适配器（模块级函数 → 方法）。"""
+
+    async def load_trip_context(self, trip_id: str):
+        return await load_trip_context(trip_id)
+
+    async def update_workflow_state(self, trip_id: str, new_state: str) -> bool:
+        return await update_workflow_state(trip_id, new_state)
+
+    async def mark_task_done(self, trip_id: str, task_id: str,
+                             status: str, result_data=None) -> bool:
+        return await repo_mark_task_done(trip_id, task_id, status, result_data)
+
+    async def record_order(self, trip_id: str, order, detail=None) -> None:
+        await repo_record_order(trip_id, order, detail)
+
+    async def update_trip_context(self, trip_id: str, ctx) -> bool:
+        return await repo_update_trip_context(trip_id, ctx)
+
+
+def _compose_user_input_from_draft(draft: dict, fallback: str) -> str:
+    """把 Redis 草稿里的已填 entities 合成完整自然语言句子。
+
+    给 ota-coordinator 一次抽取到位：避免每轮都丢回「请补充 XX」循环。
+    句式：「<业务关键词>：<城市>→<城市>，<出发日期> 出发，<返程日期> 返程」之类。
+    """
+    capability = draft.get("capability") or ""
+    entities = draft.get("entities") or {}
+    # 按 OTA 能力的常见模式拼句；不支持的能力直接返回 fallback（让 ota-coordinator 兜底）。
+    label_map = {field: label for field, label in _OTA_REQUIRED_FIELDS.get(capability, ())}
+    parts: list[str] = []
+    if capability == "book_trip":
+        parts.append(f"{entities.get('from_city', '?')}到{entities.get('to_city', '?')}出差")
+        if entities.get("depart_date"):
+            parts.append(f"{entities['depart_date']} 出发")
+        if entities.get("return_date"):
+            parts.append(f"{entities['return_date']} 返程")
+        text = "，".join(parts)
+        return text or fallback
+    if capability == "book_flight":
+        parts.append(f"{entities.get('from_city', '?')}到{entities.get('to_city', '?')}")
+        if entities.get("date"):
+            parts.append(f"{entities['date']} 出发")
+        text = "，".join(parts)
+        return text or fallback
+    if capability == "book_train":
+        parts.append(f"{entities.get('from_station', '?')}到{entities.get('to_station', '?')}")
+        if entities.get("date"):
+            parts.append(f"{entities['date']} 出发")
+        text = "，".join(parts)
+        return text or fallback
+    if capability == "book_hotel":
+        parts.append(f"{entities.get('city', '?')}酒店")
+        if entities.get("check_in"):
+            parts.append(f"{entities['check_in']} 入住")
+        if entities.get("check_out"):
+            parts.append(f"{entities['check_out']} 离店")
+        text = "，".join(parts)
+        return text or fallback
+    return fallback
 
 
 def _check_policy(action: str, state: AgentState) -> dict | None:
@@ -205,25 +325,103 @@ async def save_user_message(state: AgentState) -> dict:
 
 async def classify_intent(state: AgentState) -> dict:
     """识别业务能力；仅显式传入的兼容意图可绕过该协议。"""
+    user_input = state.get("user_input", "") or ""
+    session_id = state.get("session_id", "")
+    logger.info("classify_intent: input=%r session=%r", user_input[:50], session_id)
+
     # OTA 关键词兜底：LLM 不可用或识别失败时仍能路由到 ota-coordinator。
     # 仅覆盖 4 个 OTA 业务能力的"是否属于 OTA 范畴"判断；具体参数抽取交给 ota-coordinator。
-    ota_capability = _match_ota_keyword(state.get("user_input", ""))
+    ota_capability = _match_ota_keyword(user_input)
     if ota_capability:
+        # 新需求或显式 OTA 关键词：清旧草稿，避免串台
+        if session_id:
+            await ota_draft_memory.clear_draft(session_id)
         request = CapabilityRequest(capability=ota_capability, entities={})
         await _emit_progress(
-            state, node="classify_intent", action="OTA 关键词路由命中",
+            state, node="classify_intent", action="OTA 关键词路由命中（跳过 LLM）",
             detail=f"用户输入命中 OTA 关键词，直接路由到 {ota_capability}（跳过 LLM 分类）。",
+            input={"user_input": user_input, "session_id": session_id,
+                   "session_has_draft": bool(await ota_draft_memory.load_draft(session_id)) if session_id else False},
+            output={"capability": ota_capability, "route": "ota_node",
+                    "draft_cleared": bool(session_id)},
         )
         return {"intent": "capability", "capability_request": request.model_dump()}
 
+    # OTA 多轮补字段：用户输入很短且不含 OTA 关键词时，尝试把当前输入
+    # 填到上一轮草稿的 missing_fields[0]。这样「明天去北京出差」→「深圳」→
+    # 「北京」→「2026-09-01」→「2026-09-03」的多轮填空能被正确累积。
+    if session_id and _looks_like_field_fill(user_input):
+        merged = await ota_draft_memory.merge_field(session_id, user_input)
+        if merged is not None:
+            remaining = merged.get("missing_fields") or []
+            if remaining:
+                # 还有字段要填：直接 need_input_node，保留草稿供下轮继续
+                request = CapabilityRequest(
+                    capability=merged["capability"], entities=merged["entities"],
+                )
+                req_data = request.model_dump()
+                # missing_fields 是 property，model_dump 不输出；手动注入让 need_input_node 用
+                req_data["missing_fields"] = [item["field"] for item in remaining]
+                await _emit_progress(
+                    state, node="classify_intent", action="OTA 草稿补字段（未完成）",
+                    detail=(
+                        f"会话 {session_id} 草稿已填字段：{list(merged['entities'].keys())}；"
+                        f"剩余待填：{'、'.join(item['label'] for item in remaining)}。"
+                    ),
+                    input={"user_input": user_input, "session_id": session_id},
+                    output={"capability": merged["capability"],
+                            "filled_fields": list(merged["entities"].keys()),
+                            "filled_values": merged["entities"],
+                            "remaining": [item["field"] for item in remaining],
+                            "remaining_labels": [item["label"] for item in remaining]},
+                )
+                return {"intent": "need_input", "capability_request": req_data}
+            # 草稿填满：合成完整 user_input，按草稿能力直接进 ota_node，
+            # ota-coordinator 一次抽取到位，不再触发补充提示循环。
+            composed = _compose_user_input_from_draft(merged, user_input)
+            request = CapabilityRequest(capability=merged["capability"], entities=merged["entities"])
+            await ota_draft_memory.clear_draft(session_id)
+            await _emit_progress(
+                state, node="classify_intent", action="OTA 草稿补字段完成",
+                detail=f"会话 {session_id} 草稿已填齐，合成 user_input='{composed[:80]}' 并清空草稿。",
+                input={"user_input": user_input, "session_id": session_id},
+                output={"capability": merged["capability"],
+                        "entities": merged["entities"],
+                        "composed_user_input": composed,
+                        "draft_cleared": True},
+            )
+            return {
+                "intent": "capability",
+                "capability_request": request.model_dump(),
+                "user_input": composed,
+            }
+
     # 二次确认是受路由参数约束的确定性操作，不能依赖 LLM 再识别原始差旅字段。
     if state.get("confirm") and state.get("confirmation_request_id"):
+        # 阶段 2 OTA 行程确认：若前端显式传 capability（如 book_flight），按指定能力路由到 ota_node
+        explicit_capability = state.get("capability")
+        if explicit_capability and explicit_capability in _OTA_REQUIRED_FIELDS:
+            request = CapabilityRequest(capability=explicit_capability, entities={})
+            await _emit_progress(
+                state, node="classify_intent", action="识别为 OTA 行程确认请求",
+                detail=(
+                    f"前端显式指定 capability={explicit_capability}；使用确认请求 ID "
+                    f"恢复已生成的方案；未重新解析用户原始输入。"
+                ),
+                input={"confirmation_request_id": state.get("confirmation_request_id"),
+                       "explicit_capability": explicit_capability,
+                       "selected_option_ids": state.get("selected_option_ids") or []},
+                output={"capability": explicit_capability, "route": "ota_node"},
+            )
+            return {"intent": "capability", "capability_request": request.model_dump()}
         request = CapabilityRequest(
             capability="create_business_trip_request", entities={},
         )
         await _emit_progress(
             state, node="classify_intent", action="识别为已确认的差旅创建请求",
             detail="使用确认请求 ID 恢复已预览的差旅申请；未重新解析用户原始输入。",
+            input={"confirmation_request_id": state.get("confirmation_request_id")},
+            output={"capability": "create_business_trip_request", "route": "business_trip_node"},
         )
         return {"intent": "capability", "capability_request": request.model_dump()}
 
@@ -233,6 +431,8 @@ async def classify_intent(state: AgentState) -> dict:
         await _emit_progress(
             state, node="classify_intent", action="使用前端指定的意图路由",
             detail=f"前端明确传入 intent={state['intent']}；跳过业务能力分类。",
+            input={"frontend_intent": state.get("intent")},
+            output={"route": state.get("intent")},
         )
         return {}
 
@@ -249,6 +449,10 @@ async def classify_intent(state: AgentState) -> dict:
             state, node="classify_intent", action="业务能力识别需要补充信息",
             detail=f"识别结果：{request.capability}；缺少字段：{'、'.join(request.missing_fields) or '未提供有效能力'}。",
             status="failed",
+            input={"user_input": user_input, "llm_called": True},
+            output={"capability": request.capability,
+                    "missing_fields": list(request.missing_fields),
+                    "llm_reply": request.model_dump()},
         )
         return {
             "intent": "need_input",
@@ -256,8 +460,11 @@ async def classify_intent(state: AgentState) -> dict:
         }
 
     await _emit_progress(
-        state, node="classify_intent", action="业务能力识别完成",
+        state, node="classify_intent", action="业务能力识别完成（LLM）",
         detail=f"识别结果：{request.capability}；已通过白名单校验，等待权限和处理器路由。",
+        input={"user_input": user_input, "llm_called": True},
+        output={"capability": request.capability, "entities": request.entities,
+                "llm_reply": request.model_dump()},
     )
     return {
         "intent": "capability",
@@ -272,6 +479,7 @@ async def need_input_node(state: AgentState) -> dict:
     entities = request.get("entities") or {}
     # OTA 能力优先用本服务的中文标签表（结构化 [{field, label}]），
     # 让前端直接列表渲染 + 中文提示；其他能力保留旧的 missing_fields 字段名列表。
+    missing_fields_struct: list[dict] = []
     if capability in _OTA_REQUIRED_FIELDS:
         missing_fields_struct = _ota_missing_fields(capability, entities)
         labels = "、".join(item["label"] for item in missing_fields_struct) or "必要业务信息"
@@ -289,9 +497,27 @@ async def need_input_node(state: AgentState) -> dict:
         data=data,
         trace_id=state.get("trace_id"),
     )
+    # OTA 能力的 need_input：保存草稿，让用户下一轮短输入能继续填空，
+    # 避免「请补充：出发城市」→「深圳」→「请补充：目的地城市」这种丢上下文循环。
+    session_id = state.get("session_id", "")
+    logger.info("need_input_node: cap=%s session=%s missing=%d (in_ota=%s)",
+                capability, session_id, len(missing_fields_struct),
+                capability in _OTA_REQUIRED_FIELDS)
+    draft_saved = False
+    if session_id and capability in _OTA_REQUIRED_FIELDS and missing_fields_struct:
+        await ota_draft_memory.save_draft(
+            session_id, capability, entities, missing_fields_struct,
+        )
+        draft_saved = True
     await _emit_progress(
-        state, node="need_input_node", action="业务请求未执行，等待补充信息",
+        state, node="need_input_node", action="等待用户补充信息",
         detail=f"能力：{capability}；缺少字段：{'、'.join(item['label'] if isinstance(item, dict) else item for item in data['missing_fields']) or '未识别到可执行能力'}。",
+        input={"capability": capability, "current_entities": entities,
+               "user_input": state.get("user_input", "")},
+        output={"message": message,
+                "missing_fields": data["missing_fields"],
+                "draft_saved": draft_saved,
+                "next_step": "用户回复短文本会按 missing_fields 顺序填空"},
         status="failed",
     )
     return {"result": result.model_dump(), "agent_name": "capability_router"}
@@ -454,6 +680,16 @@ async def business_trip_node(state: AgentState) -> dict:
         request, state.get("user_id", 0), state.get("trace_id"),
         bool(state.get("confirm")), str(state.get("confirmation_request_id") or ""),
     )
+    # 阶段 4：内部差旅预览 / 确认完成后推 Saga 事件。
+    # 预览（waiting_confirm）不推进；确认成功时推 step_completed 让 workflow_state 反映进度。
+    if result.status == "ok" and state.get("confirm"):
+        trip_id = (result.data or {}).get("trip_id") or (result.data or {}).get("id")
+        if trip_id:
+            await _emit_trip_saga_event(
+                trip_id=str(trip_id),
+                event={"type": "step_completed", "task_id": "business_trip_submit",
+                       "leg": None, "result": {"status": "submitted"}},
+            )
     await _emit_progress(
         state, node="business_trip_node", action="差旅申请处理完成",
         detail=(
@@ -466,24 +702,105 @@ async def business_trip_node(state: AgentState) -> dict:
 
 
 async def ota_node(state: AgentState) -> dict:
-    """转发订票/查票请求到 ota-coordinator，返回真实票务数据。"""
+    """转发订票/查票请求到 ota-coordinator，支持两阶段 plan/confirm。
+
+    阶段 2 改造：
+    - 第一阶段（confirm=False 或无 confirmation_request_id）：
+      调 handle_ota_trip(confirm=False) → ota_coordinator_client.plan()
+      返回 waiting_confirm 结果（前端渲染 option 卡片）
+    - 第二阶段（confirm=True + confirmation_request_id）：
+      调 handle_ota_trip(confirm=True, request_id, selected_option_ids)
+      → ota_coordinator_client.confirm() 真正下单
+
+    progress_callback 在第一阶段会触发 need_confirm 事件推送。
+    """
     request = _capability_request(state)
     if request is None:
         return await _unimplemented_capability_node(state, "订票请求无效，请稍后再试")
-    from app.services.ota_coordinator_client import ota_coordinator_client
-    result = await ota_coordinator_client.chat(
-        user_input=state.get("user_input", ""),
-        capability_id=f"ota.{request.capability}",
-        session_id=state.get("session_id"),
-        trace_id=state.get("trace_id"),
+    from app.orchestrator.capability_handlers import handle_ota_trip
+
+    # 把 user_input 注入 entities（handle_ota_trip 第一阶段需要原文）
+    enriched_request = request.model_copy(deep=True)
+    if not enriched_request.entities.get("_user_input"):
+        enriched_request.entities["_user_input"] = state.get("user_input", "")
+
+    is_confirm = bool(state.get("confirm")) and bool(state.get("confirmation_request_id"))
+    result = await handle_ota_trip(
+        enriched_request,
+        state.get("user_id", 0),
+        state.get("trace_id"),
+        confirm=is_confirm,
+        request_id=str(state.get("confirmation_request_id") or ""),
+        selected_option_ids=state.get("selected_option_ids") or [],
+        progress_callback=state.get("progress_callback"),
     )
+
+    # ota-coordinator 也可能返回缺字段（rejected + missing_fields）；
+    # 主服务拿到 data.missing_fields 时保存草稿，让用户下一轮继续填空。
+    session_id = state.get("session_id", "")
+    logger.info("ota_node: stage=%s status=%s cap=%s session=%s has_missing=%s data_keys=%s",
+                "confirm" if is_confirm else "plan", result.status, request.capability,
+                session_id,
+                bool(result.data and result.data.get("missing_fields")),
+                list((result.data or {}).keys()))
+    if session_id and result.data and result.data.get("missing_fields"):
+        await ota_draft_memory.save_draft(
+            session_id, request.capability,
+            result.data.get("extracted_params") or {},
+            result.data["missing_fields"],
+        )
+    elif session_id and result.status == "ok":
+        # 真正完成：清草稿，避免下个 OTA 需求误读旧草稿
+        await ota_draft_memory.clear_draft(session_id)
+    # 阶段 4：Saga 推进（OTA confirm 成功或失败时推事件，plan 阶段不推）。
+    if is_confirm and result.data:
+        trip_id = result.data.get("trip_id") or str(state.get("confirmation_request_id") or "")
+        if trip_id:
+            if result.status == "ok":
+                await _emit_trip_saga_event(
+                    trip_id=str(trip_id),
+                    event={"type": "step_completed", "task_id": "ota_confirm",
+                           "leg": result.data.get("leg"), "result": dict(result.data)},
+                )
+            elif result.status == "partial_failure":
+                failed_task_id = str(result.data.get("failed_task_id") or "ota_confirm")
+                await _emit_trip_saga_event(
+                    trip_id=str(trip_id),
+                    event={"type": "step_failed", "task_id": failed_task_id,
+                           "leg": result.data.get("leg"), "error": result.data.get("error")},
+                )
+    # 输出 items 摘要给前端 trace（不超过前 3 条的关键字段，避免 SSE 体积过大）
+    items_preview: list[dict] = []
+    if result.data and result.data.get("step_results"):
+        for sr in result.data["step_results"]:
+            inner = ((sr.get("data") or {}).get("data") or {})
+            items = inner.get("items") or []
+            for it in items[:3]:
+                preview = {k: it.get(k) for k in (
+                    "flight_no", "train_no", "hotel_name", "airline_name",
+                    "departure_airport", "arrival_airport", "departure_station",
+                    "arrival_station", "min_price", "rating_score", "star_rating",
+                ) if k in it}
+                if preview:
+                    items_preview.append(preview)
+    stage_label = "确认下单" if is_confirm else "生成方案"
     await _emit_progress(
-        state, node="ota_node", action="票务查询完成",
+        state,
+        node="ota_node",
+        action=f"ota-coordinator {stage_label}完成",
         detail=(
-            f"执行器：OtaCoordinatorClient；能力：{request.capability}；"
-            f"结果：{result.status}；已转发到 ota-coordinator 编排多智能体查询真实票务数据。"
+            f"执行器：OtaCoordinatorClient → ota-coordinator 容器；"
+            f"阶段：{stage_label}；能力：{request.capability}；结果：{result.status}；"
+            f"items 前 3 条已透传到前端。"
         ),
-        status="completed" if result.status == "ok" else "failed",
+        input={"capability": request.capability, "user_input": state.get("user_input", "")[:120],
+               "is_confirm": is_confirm,
+               "selected_option_ids": state.get("selected_option_ids") or []},
+        output={"status": result.status, "items_preview": items_preview,
+                "has_plan": bool(result.data and result.data.get("plan")),
+                "waiting_confirm": result.status == "waiting_confirm",
+                "missing_fields_count": len((result.data or {}).get("missing_fields") or [])},
+        status="completed" if result.status in {"ok", "waiting_confirm"} else "failed",
     )
     return {"result": result.model_dump(), "agent_name": "ota"}
 

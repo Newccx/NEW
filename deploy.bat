@@ -20,6 +20,10 @@ scp shared/a2a/errors.py root@172.177.3.43:/opt/agent-zs/shared/a2a/errors.py
 scp shared/a2a/transport.py root@172.177.3.43:/opt/agent-zs/shared/a2a/transport.py
 scp shared/a2a/auth.py root@172.177.3.43:/opt/agent-zs/shared/a2a/auth.py
 scp shared/a2a/registry.py root@172.177.3.43:/opt/agent-zs/shared/a2a/registry.py
+scp shared/ota/__init__.py root@172.177.3.43:/opt/agent-zs/shared/ota/__init__.py
+scp shared/ota/tripsim_client.py root@172.177.3.43:/opt/agent-zs/shared/ota/tripsim_client.py
+scp shared/ota/error_codes.py root@172.177.3.43:/opt/agent-zs/shared/ota/error_codes.py
+scp shared/ota/city_codes.py root@172.177.3.43:/opt/agent-zs/shared/ota/city_codes.py
 
 echo [2/6] 上传 ota-coordinator 服务代码...
 scp services/__init__.py root@172.177.3.43:/opt/agent-zs/services/__init__.py
@@ -74,6 +78,7 @@ scp requirements.txt root@172.177.3.43:/opt/agent-zs/requirements.txt
 scp app/orchestrator/planner.py root@172.177.3.43:/opt/agent-zs/app/orchestrator/planner.py
 scp app/orchestrator/orchestrator.py root@172.177.3.43:/opt/agent-zs/app/orchestrator/orchestrator.py
 scp app/orchestrator/langgraph_flow.py root@172.177.3.43:/opt/agent-zs/app/orchestrator/langgraph_flow.py
+scp app/orchestrator/capability_registry.py root@172.177.3.43:/opt/agent-zs/app/orchestrator/capability_registry.py
 scp app/routers/frontend.py root@172.177.3.43:/opt/agent-zs/app/routers/frontend.py
 scp app/routers/query.py root@172.177.3.43:/opt/agent-zs/app/routers/query.py
 scp app/routers/admin_config.py root@172.177.3.43:/opt/agent-zs/app/routers/admin_config.py
@@ -94,6 +99,7 @@ scp app/tools/weather_tool.py root@172.177.3.43:/opt/agent-zs/app/tools/weather_
 scp app/db/schema.py root@172.177.3.43:/opt/agent-zs/app/db/schema.py
 scp app/agents/report_agent.py root@172.177.3.43:/opt/agent-zs/app/agents/report_agent.py
 scp app/memory/extractor.py root@172.177.3.43:/opt/agent-zs/app/memory/extractor.py
+scp app/memory/ota_draft_memory.py root@172.177.3.43:/opt/agent-zs/app/memory/ota_draft_memory.py
 scp app/runtime/engine.py root@172.177.3.43:/opt/agent-zs/app/runtime/engine.py
 scp app/main.py root@172.177.3.43:/opt/agent-zs/app/main.py
 scp app/config.py root@172.177.3.43:/opt/agent-zs/app/config.py
@@ -105,12 +111,14 @@ scp app/agents/knowledge_agent.py root@172.177.3.43:/opt/agent-zs/app/agents/kno
 scp app/services/__init__.py root@172.177.3.43:/opt/agent-zs/app/services/__init__.py
 scp app/services/session_service.py root@172.177.3.43:/opt/agent-zs/app/services/session_service.py
 scp app/services/agent_registry.py root@172.177.3.43:/opt/agent-zs/app/services/agent_registry.py
+scp app/services/ota_coordinator_client.py root@172.177.3.43:/opt/agent-zs/app/services/ota_coordinator_client.py
 scp app/gateway/auth.py root@172.177.3.43:/opt/agent-zs/app/gateway/auth.py
 scp app/gateway/rate_limit.py root@172.177.3.43:/opt/agent-zs/app/gateway/rate_limit.py
 scp app/agent/llm_client.py root@172.177.3.43:/opt/agent-zs/app/agent/llm_client.py
 
 echo [5.5/6] 上传新 docker-compose 文件...
 scp docker-compose.a2a.yml root@172.177.3.43:/opt/agent-zs/docker-compose.a2a.yml
+scp docker-compose.yml root@172.177.3.43:/opt/agent-zs/docker-compose.yml
 
 echo [6/6] 重建既有 agent-zs 容器（保留原服务名 / 端口）...
 ssh root@172.177.3.43 "cd /opt/agent-zs && docker compose up -d --build agent-zs"

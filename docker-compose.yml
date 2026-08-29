@@ -23,10 +23,18 @@ services:
       - EMBEDDING_API_KEY=${EMBEDDING_API_KEY}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL}
       - DEBUG=${DEBUG:-false}
+      - OTA_COORDINATOR_URL=${OTA_COORDINATOR_URL:-http://ota-coordinator:8000}
     restart: unless-stopped
+    networks:
+      - agent_zs_net
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
+
+networks:
+  agent_zs_net:
+    name: agent_zs_net
+    external: true
