@@ -17,7 +17,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -35,6 +35,14 @@ from services.ota_coordinator.capability_router import (
     user_input_extractor,
 )
 from services.ota_coordinator.langgraph_orchestrator import OtaOrchestrator
+from services.ota_coordinator.plan_store import (
+    STATUS_COMPLETED,
+    STATUS_PENDING_CONFIRM,
+    PlanStore,
+    close_redis_pool,
+    get_pool,
+    init_redis_pool,
+)
 from services.planner_agent.plan_ir import Plan, plan_from_dict
 
 logger = logging.getLogger(__name__)
@@ -75,6 +83,56 @@ class ChatResponse(BaseModel):
 
 class OrchestrateRequest(BaseModel):
     plan: dict
+
+
+class PlanRequest(BaseModel):
+    """阶段 2：/plan 端点请求（只跑 READ 步骤生成方案预览）。"""
+    user_input: str
+    session_id: str | None = None
+    user_constraints: dict[str, Any] | None = None
+    capability_id: str | None = None
+
+
+class PlanStepView(BaseModel):
+    """待确认的 WRITE 步骤预览（前端展示用）。"""
+    id: str
+    agent_id: str
+    action: str
+    mode: Literal["read", "write"] = "read"
+    params: dict[str, Any] = {}
+    after: list[str] = []
+    rationale: str | None = None
+
+
+class PlanResponse(BaseModel):
+    """阶段 2：/plan 端点响应（READ 结果 + WRITE 步骤预览 + request_id）。"""
+    request_id: str
+    goal: str
+    capability_id: str | None
+    trace_id: str
+    plan: dict | None = None
+    read_step_results: list[dict] = []
+    pending_write_steps: list[PlanStepView] = []
+    overall_status: Literal["read_only_completed", "read_only_partial", "rejected"] = "read_only_completed"
+    message: str | None = None
+    missing_fields: list[dict] | None = None
+    extracted_params: dict | None = None
+
+
+class ConfirmRequest(BaseModel):
+    """阶段 2：/confirm 端点请求（按 request_id 执行 WRITE 步骤）。"""
+    request_id: str
+    overrides: dict[str, dict] | None = None
+
+
+class ConfirmResponse(BaseModel):
+    """阶段 2：/confirm 端点响应（WRITE 执行结果，合并 read 步骤）。"""
+    request_id: str
+    trace_id: str
+    overall_status: Literal["completed", "partial", "failed", "replayed"] = "completed"
+    step_results: list[dict] = []
+    plan: dict | None = None
+    message: str | None = None
 
 
 # ─────────────────────────── Registry 客户端 ───────────────────────────
@@ -168,6 +226,15 @@ async def lifespan(app: FastAPI):
     app.state.orchestrator = orchestrator
     app.state.registry = registry
 
+    # 1.5 初始化 Redis plan store（阶段 2：/plan /confirm 中间态）
+    # 失败时降级：/plan /confirm 返回 503，/chat 仍可用
+    try:
+        await init_redis_pool()
+        app.state.plan_store = PlanStore(get_pool())
+    except RuntimeError as e:
+        logger.warning(f"Redis 初始化失败（/plan /confirm 降级）: {e}")
+        app.state.plan_store = None
+
     # 2. 自注册 + 周期心跳守护（保持 effective_status=active）
     try:
         ok = await registry.register(_self_agent_card())
@@ -183,6 +250,7 @@ async def lifespan(app: FastAPI):
         heartbeat_task.cancel()
         with suppress(asyncio.CancelledError):
             await heartbeat_task
+        await close_redis_pool()
         await dispatcher.close()
 
 
@@ -306,6 +374,180 @@ async def orchestrate(req: OrchestrateRequest, request: Request):
     plan: Plan = plan_from_dict(req.plan)
     result = await orchestrator.run_plan(plan)
     return {"status": "ok", "data": result.to_dict(), "trace_id": trace_id}
+
+
+@app.post("/api/v1/plan", response_model=PlanResponse)
+async def create_plan(req: PlanRequest, request: Request):
+    """阶段 2：只跑 READ 步骤，生成行程方案预览，返回 request_id 供 confirm 使用。
+
+    与 /chat 的区别：/chat 全量执行（含 WRITE），本端点只执行 read（search/compare），
+    把 WRITE 步骤作为 pending_write_steps 返回，等用户确认后再调 /confirm。
+    """
+    trace_id = extract_trace_id(request) or new_trace_id()
+    dispatcher: A2ADispatcher = request.app.state.dispatcher
+    orchestrator: OtaOrchestrator = request.app.state.orchestrator
+    plan_store: PlanStore | None = request.app.state.plan_store
+    dispatcher.set_trace_context(trace_id, correlation_id=req.session_id)
+
+    # 1. 业务能力路由
+    cap = capability_router.get(req.capability_id) if req.capability_id else None
+    if cap is None:
+        cap = capability_router.route(req.user_input)
+    if cap is None:
+        return PlanResponse(
+            request_id="", goal=req.user_input, capability_id=None,
+            trace_id=trace_id, overall_status="rejected",
+        )
+
+    # 2. 参数抽取 + 必填校验
+    extracted_params = user_input_extractor.extract(cap, req.user_input)
+    missing = user_input_extractor.missing_required_inputs(cap, extracted_params)
+    if missing:
+        missing_fields = [
+            {"field": f, "label": FIELD_LABELS.get(f, f), "current_value": extracted_params.get(f)}
+            for f in missing
+        ]
+        labels = "、".join(item["label"] for item in missing_fields)
+        return PlanResponse(
+            request_id="", goal=req.user_input, capability_id=cap.capability_id,
+            trace_id=trace_id, overall_status="rejected",
+            message=f"请补充：{labels}", missing_fields=missing_fields,
+            extracted_params=extracted_params,
+        )
+
+    # 3. 调 planner-agent generate_plan
+    goal = (
+        f"{req.user_input}\n"
+        f"[capability: {cap.capability_id}]\n"
+        f"[skill: {cap.planner_skill}]\n"
+        f"[extracted_params: {extracted_params}]"
+    )
+    try:
+        plan_task = await dispatcher.call_planner(
+            skill="generate_plan",
+            params={
+                "goal": goal,
+                "context": {"user_input": req.user_input, "extracted_params": extracted_params},
+                "user_constraints": req.user_constraints or {},
+            },
+            task_id=f"plan-{trace_id[:8]}",
+        )
+    except A2AAgentNotFound as e:
+        raise HTTPException(status_code=503, detail=f"planner-agent 不可达: {e}")
+    except A2AError as e:
+        raise HTTPException(status_code=502, detail=f"planner-agent 错误: {e.message}")
+
+    plan_dict = _extract_plan_from_task(plan_task)
+    if not plan_dict:
+        raise HTTPException(status_code=502, detail="planner-agent 返回的 Task 不含 Plan")
+    plan: Plan = plan_from_dict(plan_dict)
+
+    # 4. 只跑 READ 步骤（search/compare）
+    result = await orchestrator.run_plan(plan, mode_filter="read")
+
+    # 5. 落 Redis（pending_confirm）
+    if plan_store is None:
+        raise HTTPException(status_code=503, detail="plan store 不可用（Redis 未就绪）")
+    request_id = new_trace_id()
+    payload = {
+        "request_id": request_id,
+        "trace_id": trace_id,
+        "capability_id": cap.capability_id,
+        "plan": plan.model_dump(exclude_none=True),
+        "read_step_results": [r.to_dict() for r in result.step_results],
+        "extracted_params": extracted_params,
+        "user_constraints": req.user_constraints or {},
+        "status": STATUS_PENDING_CONFIRM,
+    }
+    await plan_store.save(request_id, payload)
+
+    # 6. 返回
+    pending = [
+        PlanStepView(
+            id=s.id, agent_id=s.agent_id, action=s.action, mode=s.mode,
+            params=s.params, after=s.after, rationale=s.rationale,
+        )
+        for s in plan.steps if s.mode == "write"
+    ]
+    overall = {
+        "completed": "read_only_completed",
+        "partial": "read_only_partial",
+        "failed": "rejected",
+    }.get(result.overall_status, "rejected")
+    return PlanResponse(
+        request_id=request_id,
+        goal=plan.goal,
+        capability_id=cap.capability_id,
+        trace_id=trace_id,
+        plan=plan.model_dump(exclude_none=True),
+        read_step_results=[r.to_dict() for r in result.step_results],
+        pending_write_steps=pending,
+        overall_status=overall,
+    )
+
+
+@app.post("/api/v1/confirm", response_model=ConfirmResponse)
+async def confirm_plan(req: ConfirmRequest, request: Request):
+    """阶段 2：按 request_id 取回 Plan，仅执行 WRITE 步骤（真正下单）。
+
+    幂等：同 request_id 已完成时直接返回原结果（replayed），不重复下单。
+    """
+    trace_id = extract_trace_id(request) or new_trace_id()
+    dispatcher: A2ADispatcher = request.app.state.dispatcher
+    orchestrator: OtaOrchestrator = request.app.state.orchestrator
+    plan_store: PlanStore | None = request.app.state.plan_store
+
+    if plan_store is None:
+        raise HTTPException(status_code=503, detail="plan store 不可用（Redis 未就绪）")
+
+    # 1. 读 Redis
+    payload = await plan_store.load(req.request_id)
+    if payload is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "TASK_NOT_FOUND", "message": "request_id 不存在或已过期", "request_id": req.request_id},
+        )
+
+    # 2. 幂等重放
+    if payload.get("status") == STATUS_COMPLETED:
+        replay = payload.get("result") or {}
+        return ConfirmResponse(
+            request_id=req.request_id,
+            trace_id=payload.get("trace_id") or trace_id,
+            overall_status="replayed",
+            step_results=replay.get("step_results", []),
+            plan=payload.get("plan"),
+            message="request_id 已完成，返回原结果（幂等重放）",
+        )
+
+    # 3. 还原 Plan + 应用 overrides
+    plan: Plan = plan_from_dict(payload["plan"])
+    if req.overrides:
+        for step in plan.steps:
+            if step.id in req.overrides:
+                step.params = {**step.params, **req.overrides[step.id]}
+
+    # 4. 续上原 trace_id，保持审计可追溯
+    dispatcher.set_trace_context(payload.get("trace_id") or trace_id, correlation_id=req.request_id)
+
+    # 5. 只跑 WRITE 步骤
+    result = await orchestrator.run_plan(plan, mode_filter="write")
+
+    # 6. 标记完成（短 TTL，仅用于幂等重放）
+    await plan_store.mark_completed(req.request_id, {
+        "step_results": [r.to_dict() for r in result.step_results],
+        "overall_status": result.overall_status,
+    })
+
+    # 7. 合并 read + write 结果完整返回
+    all_steps = (payload.get("read_step_results") or []) + [r.to_dict() for r in result.step_results]
+    return ConfirmResponse(
+        request_id=req.request_id,
+        trace_id=payload.get("trace_id") or trace_id,
+        overall_status=result.overall_status,
+        step_results=all_steps,
+        plan=plan.model_dump(exclude_none=True),
+    )
 
 
 # ─────────────────────────── 工具方法 ───────────────────────────

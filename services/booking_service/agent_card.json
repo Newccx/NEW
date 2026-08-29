@@ -1,0 +1,62 @@
+{
+  "agent_id": "booking-service-v1",
+  "name": "订单服务",
+  "description": "提供订单全生命周期编排：创建（reserve）、支付（confirm）、取消（cancel）、退款（refund）、查询（query）。基于 TripSim Hub Mock OTA 后端，带 Redis+MySQL 双层幂等键保护。",
+  "version": "1.0.0",
+  "url": "http://booking-service:8006/a2a",
+  "capabilities": [
+    {
+      "name": "booking.reserve",
+      "description": "创建订单（未支付）。必填 idempotency_key 防重放，product_type/contact/items 描述订单内容。",
+      "required_params": ["idempotency_key", "product_type", "contact", "items"],
+      "optional_params": ["trip_id", "task_id", "client_request_id"],
+      "side_effect": "write"
+    },
+    {
+      "name": "booking.confirm",
+      "description": "支付订单并确认出票。必填 idempotency_key + order_no，可选 channel/simulate。",
+      "required_params": ["idempotency_key", "order_no"],
+      "optional_params": ["channel", "simulate", "trip_id", "task_id"],
+      "side_effect": "write"
+    },
+    {
+      "name": "booking.cancel",
+      "description": "取消订单。必填 idempotency_key + order_no。",
+      "required_params": ["idempotency_key", "order_no"],
+      "optional_params": ["trip_id", "task_id"],
+      "side_effect": "write"
+    },
+    {
+      "name": "booking.refund",
+      "description": "申请退款（已支付订单）。必填 idempotency_key + order_no。",
+      "required_params": ["idempotency_key", "order_no"],
+      "optional_params": ["trip_id", "task_id"],
+      "side_effect": "write"
+    },
+    {
+      "name": "booking.query",
+      "description": "订单查询（read-only，无副作用，无需幂等键）。必填 order_no。",
+      "required_params": ["order_no"],
+      "optional_params": [],
+      "side_effect": "read"
+    }
+  ],
+  "skills": ["booking", "order", "payment", "refund", "idempotent"],
+  "input_modes": ["text", "data"],
+  "output_modes": ["text", "data"],
+  "authentication": {
+    "type": "jwt",
+    "scopes": ["trip.read", "trip.write"],
+    "header_name": "Authorization"
+  },
+  "metadata": {
+    "product_type": "ALL",
+    "ota_vendor": "tripsim",
+    "ota_endpoint": "http://172.177.3.43:8010",
+    "idempotency": {
+      "redis_prefix": "a2a:booking:idem:",
+      "ttl_seconds": 86400,
+      "store": "redis+MySQL"
+    }
+  }
+}

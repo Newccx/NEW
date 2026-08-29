@@ -1,0 +1,1 @@
+"""hotel-agent 服务包（酒店 worker agent）。"""

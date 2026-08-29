@@ -1,0 +1,208 @@
+# Agent-Zs A2A 5 服务 docker-compose（生产部署版）
+#
+# 架构关键事实：
+# - 既有 agent-zs 容器（端口 8001:8000）持有 Agent Registry 端点 /api/v1/admin/agents
+# - 4 个 worker agent + ota-coordinator 都向它注册
+# - ota-coordinator 用 8005:8000 避免与 agent-zs 8001 冲突
+# - 5 个新容器与既有 agent-zs 共享 agent_zs_net 网络
+#
+# 启动前准备（手动执行一次）：
+#   docker network create agent_zs_net || true
+#   docker network connect agent_zs_net agent-zs
+#
+# 启动：
+#   docker compose -f docker-compose.a2a.yml up -d --build
+#
+# 验证：
+#   curl http://localhost:8001/api/v1/admin/agents            # 应返回 5 个 agent
+#   curl http://localhost:8005/healthz                          # ota-coordinator
+#   curl -X POST http://localhost:8005/api/v1/chat -d '{...}'  # E2E
+
+services:
+  ota-coordinator:
+    build:
+      context: .
+      dockerfile: services/ota_coordinator/Dockerfile
+    image: agent-zs/ota-coordinator:1.0.0
+    container_name: agent-zs-ota-coordinator
+    restart: unless-stopped
+    ports:
+      - "8005:8000"           # 避免与 agent-zs 8001 冲突
+    environment:
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - OTA_COORDINATOR_AGENT_ID=ota-coordinator-v1
+      - OTA_COORDINATOR_A2A_URL=http://ota-coordinator:8000/a2a
+      - LLM_PROVIDER=${LLM_PROVIDER:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  planner-agent:
+    build:
+      context: .
+      dockerfile: services/planner_agent/Dockerfile
+    image: agent-zs/planner-agent:1.0.0
+    container_name: agent-zs-planner-agent
+    restart: unless-stopped
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-}
+      - LLM_BASE_URL=${LLM_BASE_URL:-}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+      - AGENT_ID=planner-agent-v1
+      - AGENT_PORT=8001
+      - PYTHONPATH=/app
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8001/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  flight-agent:
+    build:
+      context: .
+      dockerfile: services/flight_agent/Dockerfile
+    image: agent-zs/flight-agent:1.0.0
+    container_name: agent-zs-flight-agent
+    restart: unless-stopped
+    environment:
+      - TRIPSIM_BASE_URL=${TRIPSIM_BASE_URL:-http://172.177.3.43:8010}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+      - AGENT_ID=flight-agent-v1
+      - AGENT_PORT=8002
+      - PYTHONPATH=/app
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8002/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  train-agent:
+    build:
+      context: .
+      dockerfile: services/train_agent/Dockerfile
+    image: agent-zs/train-agent:1.0.0
+    container_name: agent-zs-train-agent
+    restart: unless-stopped
+    environment:
+      - TRIPSIM_BASE_URL=${TRIPSIM_BASE_URL:-http://172.177.3.43:8010}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+      - AGENT_ID=train-agent-v1
+      - AGENT_PORT=8003
+      - PYTHONPATH=/app
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8003/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  hotel-agent:
+    build:
+      context: .
+      dockerfile: services/hotel_agent/Dockerfile
+    image: agent-zs/hotel-agent:1.0.0
+    container_name: agent-zs-hotel-agent
+    restart: unless-stopped
+    environment:
+      - TRIPSIM_BASE_URL=${TRIPSIM_BASE_URL:-http://172.177.3.43:8010}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+      - AGENT_ID=hotel-agent-v1
+      - AGENT_PORT=8004
+      - PYTHONPATH=/app
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8004/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: services/booking_service/Dockerfile
+    image: agent-zs/booking-service:1.0.0
+    container_name: agent-zs-booking-service
+    restart: unless-stopped
+    environment:
+      - TRIPSIM_BASE_URL=${TRIPSIM_BASE_URL:-http://172.177.3.43:8010}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - REDIS_HOST=${REDIS_HOST:-172.177.3.43}
+      - REDIS_PORT=${REDIS_PORT:-6381}
+      - REDIS_DB=${REDIS_DB:-0}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - IDEMPOTENCY_TTL_SECONDS=${IDEMPOTENCY_TTL_SECONDS:-86400}
+      - A2A_JWT_SECRET=${JWT_SECRET_KEY}
+      - A2A_REGISTRY_URL=http://agent-zs:8000/api/v1/admin/agents
+      - A2A_AGENT_JWT=${A2A_AGENT_JWT:-}
+      - AGENT_ID=booking-service-v1
+      - AGENT_PORT=8006
+      - PYTHONPATH=/app
+    networks:
+      - agent_zs_net
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8006/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+networks:
+  agent_zs_net:
+    name: agent_zs_net
+    driver: bridge
+    external: true

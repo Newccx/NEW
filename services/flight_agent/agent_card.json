@@ -1,0 +1,63 @@
+{
+  "agent_id": "flight-agent-v1",
+  "name": "机票 agent",
+  "description": "提供机票搜索、详情查询、改签、退订服务。基于 TripSim Hub Mock OTA 后端。",
+  "version": "1.0.0",
+  "url": "http://flight-agent:8002/a2a",
+  "capabilities": [
+    {
+      "name": "search_flights",
+      "description": "按起降城市代码与日期搜索航班",
+      "required_params": ["from_city", "to_city", "date"],
+      "optional_params": ["cabin_class", "passengers"]
+    },
+    {
+      "name": "get_flight_detail",
+      "description": "查询航班详情（含舱位、行李额）",
+      "required_params": ["flight_id"]
+    },
+    {
+      "name": "reprice_flight",
+      "description": "验价（重新计算价格与库存）",
+      "required_params": ["flight_id", "sku"]
+    },
+    {
+      "name": "create_flight_order",
+      "description": "创建机票订单（未支付）",
+      "required_params": ["flight_id", "sku", "passenger", "contact"]
+    },
+    {
+      "name": "pay_flight_order",
+      "description": "支付机票订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "cancel_flight_order",
+      "description": "取消机票订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "refund_flight_order",
+      "description": "退票申请",
+      "required_params": ["order_no", "reason"]
+    },
+    {
+      "name": "change_flight",
+      "description": "改签申请",
+      "required_params": ["order_no", "new_flight_id", "new_sku"]
+    }
+  ],
+  "skills": ["flight_search", "flight_booking", "flight_change", "flight_refund"],
+  "input_modes": ["text", "data"],
+  "output_modes": ["text", "data"],
+  "authentication": {
+    "type": "jwt",
+    "scopes": ["trip.read", "trip.write"],
+    "header_name": "Authorization"
+  },
+  "metadata": {
+    "product_type": "FLIGHT",
+    "ota_vendor": "tripsim",
+    "ota_endpoint": "http://172.177.3.43:8010"
+  }
+}

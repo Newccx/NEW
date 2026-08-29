@@ -1,0 +1,63 @@
+{
+  "agent_id": "hotel-agent-v1",
+  "name": "酒店 agent",
+  "description": "提供酒店搜索、详情查询、预订、取消、退款服务。基于 TripSim Hub Mock OTA 后端。",
+  "version": "1.0.0",
+  "url": "http://hotel-agent:8004/a2a",
+  "capabilities": [
+    {
+      "name": "search_hotels",
+      "description": "按城市/商圈/星级/入住日期搜索酒店",
+      "required_params": ["city", "check_in", "check_out"],
+      "optional_params": ["star_rating", "district", "keyword"]
+    },
+    {
+      "name": "get_hotel_detail",
+      "description": "查询酒店详情（含房型、设施）",
+      "required_params": ["hotel_id"]
+    },
+    {
+      "name": "reprice_hotel",
+      "description": "验价（重新计算房型价格）",
+      "required_params": ["hotel_id", "sku"]
+    },
+    {
+      "name": "create_hotel_order",
+      "description": "创建酒店订单（未支付）",
+      "required_params": ["hotel_id", "sku", "guest", "contact"]
+    },
+    {
+      "name": "pay_hotel_order",
+      "description": "支付酒店订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "cancel_hotel_order",
+      "description": "取消酒店订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "refund_hotel_order",
+      "description": "退款申请",
+      "required_params": ["order_no", "reason"]
+    },
+    {
+      "name": "change_hotel",
+      "description": "改单（换房型/换日期）",
+      "required_params": ["order_no", "new_hotel_id", "new_sku"]
+    }
+  ],
+  "skills": ["hotel_search", "hotel_booking", "hotel_change", "hotel_refund"],
+  "input_modes": ["text", "data"],
+  "output_modes": ["text", "data"],
+  "authentication": {
+    "type": "jwt",
+    "scopes": ["trip.read", "trip.write"],
+    "header_name": "Authorization"
+  },
+  "metadata": {
+    "product_type": "HOTEL",
+    "ota_vendor": "tripsim",
+    "ota_endpoint": "http://172.177.3.43:8010"
+  }
+}

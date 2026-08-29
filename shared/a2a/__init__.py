@@ -1,0 +1,1 @@
+"""shared.a2a 子包：A2A 协议层（protocol / jsonrpc / transport / registry / auth / errors）。"""

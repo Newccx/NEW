@@ -1,0 +1,32 @@
+{
+  "agent_id": "planner-agent-v1",
+  "name": "行程规划 agent",
+  "description": "基于 LLM 拆解用户行程目标为 A2A 任务序列（Plan IR）。输出可被 ota-coordinator 串行 dispatch 给 flight/train/hotel-agent 执行。",
+  "version": "1.0.0",
+  "url": "http://planner-agent:8001/a2a",
+  "capabilities": [
+    {
+      "name": "generate_plan",
+      "description": "从用户行程目标描述生成 A2A 任务序列（Plan IR）",
+      "required_params": ["goal"],
+      "optional_params": ["context", "user_constraints"]
+    },
+    {
+      "name": "validate_plan",
+      "description": "强校验 Plan IR（action 白名单 + agent_id 存在 + 依赖关系）",
+      "required_params": ["plan"]
+    }
+  ],
+  "skills": ["plan_generation", "plan_validation", "task_decomposition"],
+  "input_modes": ["text", "data"],
+  "output_modes": ["text", "data"],
+  "authentication": {
+    "type": "jwt",
+    "scopes": ["trip.read", "trip.write"],
+    "header_name": "Authorization"
+  },
+  "metadata": {
+    "role": "planner",
+    "output_schema": "A2A Plan IR"
+  }
+}

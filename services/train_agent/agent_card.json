@@ -1,0 +1,63 @@
+{
+  "agent_id": "train-agent-v1",
+  "name": "火车票 agent",
+  "description": "提供火车票搜索、详情查询、改签、退票服务。基于 TripSim Hub Mock OTA 后端。",
+  "version": "1.0.0",
+  "url": "http://train-agent:8003/a2a",
+  "capabilities": [
+    {
+      "name": "search_trains",
+      "description": "按起降车站与日期搜索车次",
+      "required_params": ["from_station", "to_station", "date"],
+      "optional_params": ["seat_type", "passengers"]
+    },
+    {
+      "name": "get_train_detail",
+      "description": "查询车次详情（含座位类型、退改签规则）",
+      "required_params": ["train_id"]
+    },
+    {
+      "name": "reprice_train",
+      "description": "验价（重新计算价格与库存）",
+      "required_params": ["train_id", "sku"]
+    },
+    {
+      "name": "create_train_order",
+      "description": "创建火车票订单（未支付）",
+      "required_params": ["train_id", "sku", "passenger", "contact"]
+    },
+    {
+      "name": "pay_train_order",
+      "description": "支付火车票订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "cancel_train_order",
+      "description": "取消火车票订单",
+      "required_params": ["order_no"]
+    },
+    {
+      "name": "refund_train_order",
+      "description": "退票申请",
+      "required_params": ["order_no", "reason"]
+    },
+    {
+      "name": "change_train",
+      "description": "改签申请",
+      "required_params": ["order_no", "new_train_id", "new_sku"]
+    }
+  ],
+  "skills": ["train_search", "train_booking", "train_change", "train_refund"],
+  "input_modes": ["text", "data"],
+  "output_modes": ["text", "data"],
+  "authentication": {
+    "type": "jwt",
+    "scopes": ["trip.read", "trip.write"],
+    "header_name": "Authorization"
+  },
+  "metadata": {
+    "product_type": "TRAIN",
+    "ota_vendor": "tripsim",
+    "ota_endpoint": "http://172.177.3.43:8010"
+  }
+}

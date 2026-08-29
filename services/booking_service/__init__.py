@@ -1,0 +1,1 @@
+"""booking-service 服务包（订单编排 worker agent，独立微服务）。"""
