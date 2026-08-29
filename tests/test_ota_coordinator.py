@@ -637,6 +637,13 @@ class TestOtaCoordinatorEndpoints:
         assert body["capability_id"] == "ota.book_flight"
         assert "出发城市" in body["message"]
         assert "目的地城市" in body["message"]
+        # 结构化 missing_fields：前端可逐项渲染
+        assert body["missing_fields"] is not None
+        labels = [f["label"] for f in body["missing_fields"]]
+        assert "出发城市" in labels
+        assert "目的地城市" in labels
+        # 已抽取参数透传（供前端预填表单）
+        assert body["extracted_params"] is not None
 
     def test_orchestrate_with_inline_plan(self):
         """POST /api/v1/orchestrate 直接接收 Plan，绕过 planner-agent"""
