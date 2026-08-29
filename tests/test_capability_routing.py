@@ -28,6 +28,28 @@ def test_my_orders_capability_routes_to_dedicated_orders_node():
     assert langgraph_flow.route_after_capability_understanding(state) == "my_orders_node"
 
 
+def test_get_current_time_capability_routes_to_time_node():
+    """LLM 识别为 get_current_time 后必须路由到 time_node，不能落到 unavailable 兜底。"""
+    state = {
+        "capability_request": {
+            "capability": "get_current_time",
+            "entities": {},
+        }
+    }
+    assert langgraph_flow.route_after_capability_understanding(state) == "time_node"
+
+
+def test_query_weather_capability_routes_to_weather_node():
+    """LLM 识别为 query_weather 后必须路由到 weather_node，不能落到 unavailable 兜底。"""
+    state = {
+        "capability_request": {
+            "capability": "query_weather",
+            "entities": {},
+        }
+    }
+    assert langgraph_flow.route_after_capability_understanding(state) == "weather_node"
+
+
 def test_trip_request_with_missing_fields_requests_input():
     """差旅能力缺少必填字段时必须直接补参。"""
     state = {

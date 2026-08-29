@@ -41,7 +41,21 @@ def test_registry_contains_all_first_phase_capabilities():
         "get_order_workflow", "get_order_current_approver", "get_travel_policy",
         "create_task", "create_business_trip_request", "query_business_data",
         "query_knowledge",
+        "get_current_time", "query_weather",
+        "book_flight", "book_train", "book_hotel", "book_trip",
     }
+
+
+def test_registry_contains_time_and_weather_capabilities():
+    """时间和天气作为一等业务能力必须登记，否则 LLM 无法把这两类用户意图映射到正确的工具节点。"""
+    time_def = registry.get("get_current_time")
+    weather_def = registry.get("query_weather")
+    assert time_def is not None, "get_current_time 必须登记，否则「现在几点」会被打回 need_input"
+    assert time_def.handler == "time"
+    assert time_def.required_entities == ()
+    assert weather_def is not None, "query_weather 必须登记，否则「北京天气怎么样」会被打回 need_input"
+    assert weather_def.handler == "weather"
+    assert weather_def.required_entities == ()
 
 
 @pytest.mark.asyncio

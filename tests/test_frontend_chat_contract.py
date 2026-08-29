@@ -46,16 +46,18 @@ class FrontendChatContractTests(unittest.TestCase):
         self.assertIn('appendProcessStep', self.html)
         self.assertIn('completeProcessPanel', self.html)
 
-    def test_progress_events_only_update_process_panel_and_completion_collapses_it(self):
+    def test_progress_events_render_actual_trace_details_and_keep_them_visible(self):
         self.assertRegex(
             self.html,
-            r"if \(evt\.type === 'progress'\) \{[^}]*setThinking\([^;]+;[^}]*appendProcessStep\(evt\.message\)",
+            r"if \(evt\.type === 'progress'\) \{[^}]*setThinking\([^;]+;[^}]*appendProcessStep\(evt\)",
         )
         self.assertRegex(
             self.html,
             r"if \(evt\.type === 'result'\) \{[^}]*finalData = evt\.data;[^}]*completeProcessPanel\(",
         )
-        self.assertIn('panel.open = false', self.html)
+        self.assertIn("trace.detail", self.html)
+        self.assertIn("'process-step-detail'", self.html)
+        self.assertIn('panel.open = true', self.html)
         self.assertIn("current.element.querySelector('.content').innerHTML = formatResult(finalData);", self.html)
 
     def test_history_messages_do_not_render_an_empty_process_panel(self):

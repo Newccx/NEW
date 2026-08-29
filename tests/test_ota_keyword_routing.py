@@ -19,7 +19,19 @@ class TestMatchOtaKeyword:
         assert langgraph_flow._match_ota_keyword("北京出差规划行程") == "book_trip"
         assert langgraph_flow._match_ota_keyword("下周去上海出差") == "book_trip"
         assert langgraph_flow._match_ota_keyword("商务出行") == "book_trip"
-        assert langgraph_flow._match_ota_keyword("我的差旅申请") == "book_trip"
+
+    def test_trip_application_signals_defer_to_llm(self):
+        """「差旅申请」是独立方向：含申请语义信号词时不做 OTA 兜底，交 LLM 识别。
+
+        避免「我的差旅申请 / 出差审批 / 提交差旅申请」被 book_trip 关键词兜底
+        遮蔽，导致差旅申请（create_business_trip_request，走审批流）被误路由到直接订票。
+        """
+        assert langgraph_flow._match_ota_keyword("我的差旅申请") is None
+        assert langgraph_flow._match_ota_keyword("出差审批") is None
+        assert langgraph_flow._match_ota_keyword("提交差旅申请") is None
+        # 纯订票/规划语义（无申请信号词）仍走 book_trip 兜底
+        assert langgraph_flow._match_ota_keyword("去北京出差") == "book_trip"
+        assert langgraph_flow._match_ota_keyword("规划出差行程") == "book_trip"
 
     def test_flight_keywords_route_to_book_flight(self):
         assert langgraph_flow._match_ota_keyword("订一张明天的机票") == "book_flight"
