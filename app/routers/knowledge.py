@@ -507,6 +507,8 @@ async def knowledge_page():
 <title>知识库管理 - Agent-Zs</title>
 <style>
     :root {
+        --navy: #0b1e3d;
+        --navy-2: #12315e;
         --brand: #1677ff;
         --brand-hover: #4096ff;
         --brand-active: #0958d9;
@@ -519,18 +521,20 @@ async def knowledge_page():
         --text-3: rgba(0,0,0,.45);
         --border: #f0f0f0;
         --border-2: #e5e6eb;
-        --bg: #f5f6f8;
+        --bg: #f3f6fa;
         --surface: #fff;
+        --surface-muted: #f8fafc;
+        --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px;
         --radius: 8px;
         --radius-lg: 12px;
         --shadow-sm: 0 1px 2px rgba(0,0,0,.03), 0 1px 6px rgba(0,0,0,.04);
         --shadow: 0 6px 16px rgba(0,0,0,.08), 0 3px 6px rgba(0,0,0,.04);
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
     a { color: inherit; text-decoration: none; }
 
-    .header { background: linear-gradient(120deg, #0b1e3d 0%, #12315e 55%, #1b4f9c 100%); color: #fff; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; position: sticky; top: 0; z-index: 100; }
+    .header { background: linear-gradient(120deg, var(--navy) 0%, var(--navy-2) 55%, #1b4f9c 100%); color: #fff; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(11,30,61,.22); }
     .header .logo { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
     .header .logo .dot { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg,#4096ff,#1677ff); display: flex; align-items: center; justify-content: center; font-size: 14px; }
     .header .right { display: flex; align-items: center; gap: 16px; }
@@ -542,9 +546,9 @@ async def knowledge_page():
     .kb-switch::after { content: '▾'; position: absolute; right: 10px; top: 6px; pointer-events: none; font-size: 12px; color: #fff; }
 
     .layout { display: flex; min-height: calc(100vh - 56px); }
-    .sidebar { width: 236px; background: var(--surface); border-right: 1px solid var(--border); padding: 16px 10px; flex-shrink: 0; }
+    .sidebar { width: 236px; background: var(--surface); border-right: 1px solid var(--border-2); padding: 16px 10px; flex-shrink: 0; box-shadow: 2px 0 8px rgba(15,35,65,.03); }
     .sidebar .side-title { font-size: 12px; color: var(--text-3); padding: 0 10px 8px; letter-spacing: .5px; }
-    .main { flex: 1; padding: 20px 24px; min-width: 0; }
+    .main { flex: 1; padding: 18px 24px 28px; min-width: 0; }
 
     .tree { list-style: none; }
     .tree-item { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; color: var(--text-2); font-size: 13px; user-select: none; transition: background .15s, color .15s; }
@@ -564,19 +568,19 @@ async def knowledge_page():
     .side-add { display: flex; align-items: center; gap: 6px; margin: 12px 8px 0; height: 34px; border: 1px dashed var(--border-2); border-radius: 7px; color: var(--text-3); cursor: pointer; justify-content: center; font-size: 13px; transition: all .15s; }
     .side-add:hover { color: var(--brand); border-color: var(--brand); }
 
-    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border-2); margin-bottom: 14px; }
     .tab { padding: 10px 2px; cursor: pointer; color: var(--text-2); font-weight: 500; border-bottom: 2px solid transparent; position: relative; bottom: -1px; transition: color .15s; }
     .tab:hover { color: var(--brand); }
     .tab.active { color: var(--brand); border-bottom-color: var(--brand); }
 
-    .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .toolbar, .console-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; min-height: 34px; }
     .toolbar .spacer { flex: 1; }
     .search { position: relative; }
-    .search input { height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 8px; width: 220px; outline: none; font-size: 13px; transition: border .15s; }
-    .search input:focus { border-color: var(--brand); }
+    .search input { height: 32px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 6px; width: 220px; outline: none; font-size: 13px; transition: border .15s, box-shadow .15s; background: var(--surface); }
+    .search input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
     .search::before { content: '🔍'; position: absolute; left: 10px; top: 7px; font-size: 13px; opacity: .5; }
 
-    .btn { height: 34px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, box-shadow .15s; }
+    .btn { height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--brand); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, box-shadow .15s; }
     .btn:hover { background: var(--brand-hover); }
     .btn:active { background: var(--brand-active); }
     .btn.ghost { background: #fff; color: var(--text-2); border: 1px solid var(--border-2); }
@@ -588,13 +592,14 @@ async def knowledge_page():
     .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
 
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
+    .card { background: var(--surface); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: var(--shadow-sm); overflow: hidden; }
     .card-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
     .card-head .t { font-weight: 600; font-size: 14px; }
     .card-head .sub { color: var(--text-3); font-size: 12px; font-weight: 400; margin-left: 8px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
-    th { background: #fafafa; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+    .table-shell { width: 100%; overflow-x: auto; border: 1px solid var(--border-2); border-radius: 7px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; min-width: 760px; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); font-size: 12px; }
+    th { background: var(--surface-muted); color: var(--text-2); font-weight: 600; white-space: nowrap; letter-spacing: .15px; }
     tbody tr { transition: background .12s; }
     tbody tr:hover { background: #fafcff; }
     tr:last-child td { border-bottom: 0; }
@@ -602,7 +607,7 @@ async def knowledge_page():
     .cell-sub { font-size: 12px; color: var(--text-3); }
     .empty { padding: 48px; text-align: center; color: var(--text-3); }
 
-    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 4px; font-size: 12px; }
+    .tag, .status-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.4; font-weight: 500; white-space: nowrap; }
     .tag.active { color: var(--success); background: var(--success-bg); }
     .tag.disabled { color: var(--text-3); background: #f5f5f5; }
     .tag.indexed { color: var(--success); background: var(--success-bg); }
@@ -724,7 +729,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-docs">
-            <div class="toolbar" id="docsToolbar">
+            <div class="toolbar console-toolbar" id="docsToolbar">
                 <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
                 <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
                 <div class="spacer"></div>
@@ -737,7 +742,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-faqs" style="display:none">
-            <div class="toolbar" id="faqToolbar">
+            <div class="toolbar console-toolbar" id="faqToolbar">
                 <button class="btn ghost" onclick="openFaqModal(0)">＋ 新增 FAQ</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="faqSearch" placeholder="搜索标准问 / 答案" oninput="renderFaqs()"></div>
@@ -749,7 +754,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-images" style="display:none">
-            <div class="toolbar" id="imagesToolbar">
+            <div class="toolbar console-toolbar" id="imagesToolbar">
                 <button class="btn" onclick="openImageUpload()">⬆ 上传图片</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="imgSearch" placeholder="搜索图片描述" oninput="renderImages()"></div>
@@ -957,8 +962,8 @@ async def knowledge_page():
     function escapeHtml(v) { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
     function esc(v) { return escapeHtml(v); }
     function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2500); }
-    function statusTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
-    function indexTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
+    function statusTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
+    function indexTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
 
     async function api(path, options) {
         const res = await fetch(API + path, options ? Object.assign({}, options, { headers: authHeaders(options.headers) }) : { headers: authHeaders() });
@@ -1196,7 +1201,7 @@ async def knowledge_page():
             '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<table><thead><tr><th>标题</th><th>文件夹</th><th>类型</th><th>分块方式</th><th>分块数</th><th>更新人</th><th>更新时间</th><th>索引状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标题</th><th>文件夹</th><th>类型</th><th>分块方式</th><th>分块数</th><th>更新人</th><th>更新时间</th><th>索引状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function previewDoc(id) {
         const data = await api('/bases/' + kbId + '/docs/' + id);
@@ -1267,7 +1272,7 @@ async def knowledge_page():
             '<button class="btn text sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteFaq(' + f.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<table><thead><tr><th>标准问</th><th>答案</th><th>文件夹</th><th>分类</th><th>命中</th><th>更新人</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标准问</th><th>答案</th><th>文件夹</th><th>分类</th><th>命中</th><th>更新人</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function openFaqModal(id) {
         let f = null;

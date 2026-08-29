@@ -114,3 +114,9 @@ def test_console_toolbar_anchors_present():
     src = _page_src()
     for anchor in ("docsToolbar", "faqToolbar", "imagesToolbar", "settingsPanel"):
         assert f'id="{anchor}"' in src
+
+
+def test_console_visual_tokens_present():
+    src = _page_src()
+    for token in ("--navy:", "--brand:", "--surface:", ".console-toolbar", ".status-chip", ".table-shell"):
+        assert token in src
