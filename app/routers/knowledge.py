@@ -507,6 +507,8 @@ async def knowledge_page():
 <title>知识库管理 - Agent-Zs</title>
 <style>
     :root {
+        --navy: #0b1e3d;
+        --navy-2: #12315e;
         --brand: #1677ff;
         --brand-hover: #4096ff;
         --brand-active: #0958d9;
@@ -519,21 +521,23 @@ async def knowledge_page():
         --text-3: rgba(0,0,0,.45);
         --border: #f0f0f0;
         --border-2: #e5e6eb;
-        --bg: #f5f6f8;
+        --bg: #f3f6fa;
         --surface: #fff;
+        --surface-muted: #f8fafc;
+        --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px;
         --radius: 8px;
         --radius-lg: 12px;
         --shadow-sm: 0 1px 2px rgba(0,0,0,.03), 0 1px 6px rgba(0,0,0,.04);
         --shadow: 0 6px 16px rgba(0,0,0,.08), 0 3px 6px rgba(0,0,0,.04);
     }
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.6; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif; background: var(--bg); color: var(--text); font-size: 13px; line-height: 1.5; }
     a { color: inherit; text-decoration: none; }
 
-    .header { background: linear-gradient(120deg, #0b1e3d 0%, #12315e 55%, #1b4f9c 100%); color: #fff; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; position: sticky; top: 0; z-index: 100; }
-    .header .logo { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; }
+    .header { background: linear-gradient(120deg, var(--navy) 0%, var(--navy-2) 55%, #1b4f9c 100%); color: #fff; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-5); position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 8px rgba(11,30,61,.22); }
+    .header .logo { display: flex; align-items: center; gap: var(--space-2); font-size: 16px; font-weight: 600; }
     .header .logo .dot { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg,#4096ff,#1677ff); display: flex; align-items: center; justify-content: center; font-size: 14px; }
-    .header .right { display: flex; align-items: center; gap: 16px; }
+    .header .right { display: flex; align-items: center; gap: var(--space-4); }
     .header .right a { opacity: .85; font-size: 13px; }
     .header .right a:hover { opacity: 1; }
     .kb-switch { position: relative; }
@@ -542,9 +546,9 @@ async def knowledge_page():
     .kb-switch::after { content: '▾'; position: absolute; right: 10px; top: 6px; pointer-events: none; font-size: 12px; color: #fff; }
 
     .layout { display: flex; min-height: calc(100vh - 56px); }
-    .sidebar { width: 236px; background: var(--surface); border-right: 1px solid var(--border); padding: 16px 10px; flex-shrink: 0; }
-    .sidebar .side-title { font-size: 12px; color: var(--text-3); padding: 0 10px 8px; letter-spacing: .5px; }
-    .main { flex: 1; padding: 20px 24px; min-width: 0; }
+    .sidebar { width: 236px; background: var(--surface); border-right: 1px solid var(--border-2); padding: var(--space-4) var(--space-2); flex-shrink: 0; box-shadow: 2px 0 8px rgba(15,35,65,.03); }
+    .sidebar .side-title { font-size: 12px; color: var(--text-3); padding: 0 var(--space-2) var(--space-2); letter-spacing: .5px; }
+    .main { flex: 1; padding: var(--space-4) var(--space-5) 28px; min-width: 0; }
 
     .tree { list-style: none; }
     .tree-item { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 7px; cursor: pointer; color: var(--text-2); font-size: 13px; user-select: none; transition: background .15s, color .15s; }
@@ -564,19 +568,22 @@ async def knowledge_page():
     .side-add { display: flex; align-items: center; gap: 6px; margin: 12px 8px 0; height: 34px; border: 1px dashed var(--border-2); border-radius: 7px; color: var(--text-3); cursor: pointer; justify-content: center; font-size: 13px; transition: all .15s; }
     .side-add:hover { color: var(--brand); border-color: var(--brand); }
 
-    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+    .tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border-2); margin-bottom: 14px; }
     .tab { padding: 10px 2px; cursor: pointer; color: var(--text-2); font-weight: 500; border-bottom: 2px solid transparent; position: relative; bottom: -1px; transition: color .15s; }
     .tab:hover { color: var(--brand); }
     .tab.active { color: var(--brand); border-bottom-color: var(--brand); }
 
-    .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+    .toolbar, .console-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); flex-wrap: wrap; min-height: 34px; }
     .toolbar .spacer { flex: 1; }
+    .docs-filter-group { display: flex; align-items: center; gap: var(--space-2); padding: 4px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-muted); flex-wrap: wrap; }
+    .docs-filter-group select { height: 30px; padding: 0 26px 0 9px; border: 1px solid var(--border-2); border-radius: 5px; background: var(--surface); color: var(--text-2); font-size: 12px; outline: none; }
+    .docs-filter-group select:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
     .search { position: relative; }
-    .search input { height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 8px; width: 220px; outline: none; font-size: 13px; transition: border .15s; }
-    .search input:focus { border-color: var(--brand); }
+    .search input { height: 32px; padding: 0 12px 0 32px; border: 1px solid var(--border-2); border-radius: 6px; width: 220px; outline: none; font-size: 13px; transition: border .15s, box-shadow .15s; background: var(--surface); }
+    .search input:focus { border-color: var(--brand); box-shadow: 0 0 0 2px rgba(22,119,255,.12); }
     .search::before { content: '🔍'; position: absolute; left: 10px; top: 7px; font-size: 13px; opacity: .5; }
 
-    .btn { height: 34px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, box-shadow .15s; }
+    .btn { height: 32px; padding: 0 var(--space-4); border: 0; border-radius: 6px; background: var(--brand); color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-1); transition: background .15s, box-shadow .15s; }
     .btn:hover { background: var(--brand-hover); }
     .btn:active { background: var(--brand-active); }
     .btn.ghost { background: #fff; color: var(--text-2); border: 1px solid var(--border-2); }
@@ -588,21 +595,25 @@ async def knowledge_page():
     .btn.sm { height: 26px; padding: 0 10px; font-size: 12px; border-radius: 6px; }
     .btn:disabled { opacity: .5; cursor: not-allowed; }
 
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; }
-    .card-head { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+    .card { background: var(--surface); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: var(--shadow-sm); overflow: hidden; }
+    .card-head { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
     .card-head .t { font-weight: 600; font-size: 14px; }
     .card-head .sub { color: var(--text-3); font-size: 12px; font-weight: 400; margin-left: 8px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); font-size: 13px; }
-    th { background: #fafafa; color: var(--text-2); font-weight: 500; white-space: nowrap; }
+    .table-shell { width: 100%; overflow-x: auto; border: 1px solid var(--border-2); border-radius: 7px; background: var(--surface); }
+    table { width: 100%; border-collapse: collapse; min-width: 760px; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--border); font-size: 12px; }
+    th { background: var(--surface-muted); color: var(--text-2); font-weight: 600; white-space: nowrap; letter-spacing: .15px; }
     tbody tr { transition: background .12s; }
     tbody tr:hover { background: #fafcff; }
     tr:last-child td { border-bottom: 0; }
     .cell-title { font-weight: 500; color: var(--text); }
     .cell-sub { font-size: 12px; color: var(--text-3); }
-    .empty { padding: 48px; text-align: center; color: var(--text-3); }
+    .empty, .loading-state, .empty-state, .error-state { padding: 48px; text-align: center; color: var(--text-3); }
+    .loading-state { color: var(--brand); }
+    .error-state { color: var(--danger); }
+    .state-action { margin-left: 8px; }
 
-    .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 4px; font-size: 12px; }
+    .tag, .status-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.4; font-weight: 500; white-space: nowrap; }
     .tag.active { color: var(--success); background: var(--success-bg); }
     .tag.disabled { color: var(--text-3); background: #f5f5f5; }
     .tag.indexed { color: var(--success); background: var(--success-bg); }
@@ -652,6 +663,10 @@ async def knowledge_page():
     .file-item .fstatus { font-size: 12px; flex-shrink: 0; }
     .file-item .fstatus.analyzing { color: var(--brand); animation: pulse 1s infinite; }
     .file-item .fstatus.done { color: var(--success); }
+    .file-item .fstatus.success { color: var(--success); }
+    .file-item .fstatus.failed { color: var(--danger); }
+    .batch-result-summary { margin-bottom: 10px; padding: 9px 12px; border-radius: 7px; background: var(--surface-muted); color: var(--text-2); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .batch-error { margin-top: 8px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
     @keyframes pulse { 0%,100%{opacity:.5;} 50%{opacity:1;} }
     .reco { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
     .reco .grp { flex: 1; min-width: 160px; }
@@ -662,6 +677,7 @@ async def knowledge_page():
     .method-badge { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 500; }
 
     .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 16px; }
+    .image-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; padding: 14px; }
     .img-card { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff; transition: box-shadow .15s, transform .15s; }
     .img-card:hover { box-shadow: var(--shadow); transform: translateY(-2px); }
     .img-thumb { height: 110px; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
@@ -688,12 +704,48 @@ async def knowledge_page():
     .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
     .stat .n { font-size: 24px; font-weight: 600; }
     .stat .l { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+    .faq-answer-summary { max-width: 360px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-section { margin-bottom: 16px; }
+    .settings-section:last-child { margin-bottom: 0; }
+    .settings-section-title { margin: 0 0 8px; color: var(--text-2); font-size: 13px; font-weight: 600; }
+    .settings-danger { border-color: #ffccc7; }
+    .settings-danger .card-head { background: var(--danger-bg); }
 
     .toast { position: fixed; right: 20px; bottom: 20px; z-index: 400; padding: 10px 16px; border-radius: 8px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: none; font-size: 13px; }
     .toast.show { display: block; }
+
+    @media (max-width: 900px) {
+        .header { height: auto; min-height: 56px; padding: 10px var(--space-4); flex-wrap: wrap; gap: var(--space-2); }
+        .header .right { flex-wrap: wrap; }
+        .layout { display: block; min-height: auto; }
+        .sidebar { width: 100%; max-height: 40vh; padding: var(--space-2); border-right: 0; border-bottom: 1px solid var(--border-2); overflow: auto; white-space: nowrap; }
+        .sidebar .side-title { display: inline-block; padding-bottom: 0; }
+        .tree { display: inline-flex; vertical-align: top; gap: var(--space-1); min-width: max-content; }
+        .tree > li { display: inline-block; vertical-align: top; }
+        .tree-children { display: none; }
+        .tree-children.show { display: block; }
+        .tree-item { display: flex; }
+        .side-add { display: inline-flex; margin: 0 0 0 var(--space-2); vertical-align: middle; }
+        .main { padding: var(--space-3); }
+        .tabs { gap: var(--space-4); overflow-x: auto; }
+        .tab { white-space: nowrap; }
+        .toolbar .spacer { display: none; }
+        .search, .search input { width: 100%; }
+        .docs-filter-group { width: 100%; }
+        .stat-grid { grid-template-columns: repeat(2, 1fr); }
+        .image-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+        .table-shell { overflow-x: auto; }
+        .docs-table .col-doc-secondary,
+        .faq-table .col-faq-secondary { display: none; }
+    }
+    @media (max-width: 520px) {
+        .stat-grid { grid-template-columns: 1fr; }
+    }
 </style>
 </head>
 <body>
+
+<div class="kb-console">
 
 <div class="header">
     <div class="logo"><span class="dot">📚</span> 知识库管理</div>
@@ -722,11 +774,22 @@ async def knowledge_page():
         </div>
 
         <div id="tab-docs">
-            <div class="toolbar">
+            <div class="toolbar console-toolbar" id="docsToolbar">
                 <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
                 <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
                 <div class="spacer"></div>
-                <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
+                <div class="docs-filter-group" id="docs-filter-group">
+                    <select id="docStatusFilter" aria-label="文档状态筛选" onchange="renderDocs()">
+                        <option value="">全部状态</option><option value="active">已启用</option><option value="disabled">已停用</option>
+                    </select>
+                    <select id="docChunkFilter" aria-label="分块方式筛选" onchange="renderDocs()">
+                        <option value="">全部分块方式</option><option value="paragraph">按段落</option><option value="fixed">固定长度</option><option value="markdown">Markdown 标题</option><option value="parent_child">父子分块</option>
+                    </select>
+                    <select id="docIndexFilter" aria-label="索引状态筛选" onchange="renderDocs()">
+                        <option value="">全部索引状态</option><option value="indexed">已索引</option><option value="indexing">索引中</option><option value="pending">待索引</option><option value="failed">索引失败</option>
+                    </select>
+                    <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
+                </div>
             </div>
             <div class="card">
                 <div class="card-head"><div><span class="t">文档列表</span><span class="sub" id="docFolderLabel">当前文件夹：全部文件</span></div></div>
@@ -735,7 +798,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-faqs" style="display:none">
-            <div class="toolbar">
+            <div class="toolbar console-toolbar" id="faqToolbar">
                 <button class="btn ghost" onclick="openFaqModal(0)">＋ 新增 FAQ</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="faqSearch" placeholder="搜索标准问 / 答案" oninput="renderFaqs()"></div>
@@ -747,30 +810,33 @@ async def knowledge_page():
         </div>
 
         <div id="tab-images" style="display:none">
-            <div class="toolbar">
+            <div class="toolbar console-toolbar" id="imagesToolbar">
                 <button class="btn" onclick="openImageUpload()">⬆ 上传图片</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="imgSearch" placeholder="搜索图片描述" oninput="renderImages()"></div>
             </div>
             <div class="card">
-                <div class="img-grid" id="imgGrid"></div>
+                <div class="img-grid image-grid" id="imgGrid"></div>
             </div>
         </div>
 
         <div id="tab-settings" style="display:none">
+            <div id="settingsPanel" data-panel="settings" aria-label="知识库设置">
+            <section class="settings-section" aria-labelledby="settings-overview-title">
+            <h3 class="settings-section-title" id="settings-overview-title">概览统计</h3>
             <div class="stat-grid">
                 <div class="stat"><div class="n" id="statDocs">0</div><div class="l">文档总数</div></div>
                 <div class="stat"><div class="n" id="statChunks">0</div><div class="l">分块总数</div></div>
                 <div class="stat"><div class="n" id="statFaqs">0</div><div class="l">FAQ 问答对</div></div>
                 <div class="stat"><div class="n" id="statImages">0</div><div class="l">图片素材</div></div>
             </div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-basic-title">
             <div class="card">
                 <div class="card-head">
-                    <div><span class="t">基本信息</span></div>
+                    <div><span class="t" id="settings-basic-title">基本信息</span></div>
                     <div class="row-actions">
                         <button class="btn text sm" onclick="openBaseModal(kbId)">编辑</button>
-                        <button class="btn text sm" id="baseToggleBtn" onclick="toggleBase()">停用</button>
-                        <button class="btn text sm" style="color:var(--danger)" onclick="deleteBase()">删除</button>
                     </div>
                 </div>
                 <div style="padding:6px 20px 16px">
@@ -782,9 +848,26 @@ async def knowledge_page():
                         <div class="desc-row"><span class="k">最后更新人</span><span class="v" id="baseUpdater">-</span></div>
                         <div class="desc-row"><span class="k">创建时间</span><span class="v" id="baseCreatedAt">-</span></div>
                         <div class="desc-row"><span class="k">更新时间</span><span class="v" id="baseUpdatedAt">-</span></div>
-                        <div class="desc-row"><span class="k">状态</span><span class="v" id="baseStatus">-</span></div>
                     </div>
                 </div>
+            </div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-management-title">
+                <h3 class="settings-section-title" id="settings-management-title">状态与管理</h3>
+                <div class="card"><div class="card-head">
+                    <div><span class="t">知识库状态</span><span class="sub">启停会影响知识库的可用性</span></div>
+                    <button class="btn ghost sm" id="baseToggleBtn" onclick="toggleBase()">停用</button>
+                </div><div style="padding:6px 20px 16px"><div class="desc-list">
+                    <div class="desc-row"><span class="k">当前状态</span><span class="v" id="baseStatus">-</span></div>
+                </div></div></div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-danger-title">
+                <h3 class="settings-section-title" id="settings-danger-title">危险操作</h3>
+                <div class="card settings-danger"><div class="card-head">
+                    <div><span class="t">删除知识库</span><span class="sub">此操作需确认，且不可恢复</span></div>
+                    <button class="btn danger sm" onclick="deleteBase()">删除</button>
+                </div></div>
+            </section>
             </div>
         </div>
     </main>
@@ -953,8 +1036,23 @@ async def knowledge_page():
     function escapeHtml(v) { const d = document.createElement('div'); d.textContent = v == null ? '' : String(v); return d.innerHTML; }
     function esc(v) { return escapeHtml(v); }
     function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2500); }
-    function statusTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
-    function indexTag(s) { return '<span class="tag ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
+    function renderPanelState(panelId, state, message, retryFn) {
+        const panel = document.getElementById(panelId);
+        if (!panel) return;
+        const retry = retryFn ? '<button class="btn ghost sm state-action" onclick="' + retryFn + '()">重试</button>' : '';
+        panel.innerHTML = '<div class="' + state + '">' + esc(message) + retry + '</div>';
+    }
+    function renderSettingsState(state, message, retryFn) {
+        const panel = document.getElementById('settingsPanel');
+        if (!panel) return;
+        let el = document.getElementById('settingsState');
+        if (!el) { el = document.createElement('div'); el.id = 'settingsState'; panel.prepend(el); }
+        if (!state) { el.innerHTML = ''; return; }
+        const retry = retryFn ? '<button class="btn ghost sm state-action" onclick="' + retryFn + '()">重试</button>' : '';
+        el.innerHTML = '<div class="' + state + '">' + esc(message) + retry + '</div>';
+    }
+    function statusTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(s === 'active' ? '启用' : '停用') + '</span>'; }
+    function indexTag(s) { return '<span class="tag status-chip ' + esc(s) + '">' + esc(INDEX_LABELS[s] || s) + '</span>'; }
 
     async function api(path, options) {
         const res = await fetch(API + path, options ? Object.assign({}, options, { headers: authHeaders(options.headers) }) : { headers: authHeaders() });
@@ -1165,9 +1263,15 @@ async def knowledge_page():
 
     // ── 文档 ──
     async function loadDocs() {
-        const data = await api('/bases/' + kbId + '/docs?page_size=1000');
-        docsCache = data.items || [];
-        renderDocs();
+        renderPanelState('docsPanel', 'loading-state', '正在加载文档…');
+        try {
+            const data = await api('/bases/' + kbId + '/docs?page_size=1000');
+            docsCache = data.items || [];
+            renderDocs();
+        } catch (e) {
+            renderPanelState('docsPanel', 'error-state', '文档加载失败，请检查网络后重试。', 'loadDocs');
+            toast('文档加载失败');
+        }
     }
     function renderDocs() {
         const panel = document.getElementById('docsPanel');
@@ -1175,24 +1279,34 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(d => Number(d.folder_id) === currentFolderId);
         const kw = (document.getElementById('docSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(d => (d.title || '').toLowerCase().includes(kw) || (d.file_name || '').toLowerCase().includes(kw));
-        if (!items.length) { panel.innerHTML = '<div class="empty">暂无文档</div>'; return; }
+        const status = document.getElementById('docStatusFilter').value;
+        const chunkMethod = document.getElementById('docChunkFilter').value;
+        const indexStatus = document.getElementById('docIndexFilter').value;
+        if (status) items = items.filter(d => d.status === status);
+        if (chunkMethod) items = items.filter(d => d.chunk_method === chunkMethod);
+        if (indexStatus) items = items.filter(d => d.index_status === indexStatus);
+        if (!items.length) {
+            const hasFilter = !!(currentFolderId || kw || status || chunkMethod || indexStatus);
+            renderPanelState('docsPanel', 'empty-state', hasFilter ? '没有符合筛选条件的文档' : '尚无文档');
+            return;
+        }
         const rows = items.map(d => '<tr>' +
-            '<td><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + '</div></td>' +
-            '<td>' + esc(folderName(d.folder_id)) + '</td>' +
-            '<td>' + fileTypeLabel(d.file_type) + '</td>' +
+            '<td class="col-title"><div class="cell-title">' + esc(d.title) + '</div><div class="cell-sub">' + esc(d.file_name || '') + '</div></td>' +
+            '<td class="col-doc-secondary">' + esc(folderName(d.folder_id)) + '</td>' +
+            '<td class="col-doc-secondary"><div>' + esc(d.category || '-') + '</div><div class="cell-sub">' + (d.tags ? esc(d.tags) : fileTypeLabel(d.file_type)) + '</div></td>' +
             '<td><span class="method-badge">' + methodLabel(d.chunk_method) + '</span></td>' +
-            '<td>' + (d.chunk_count || 0) + '</td>' +
-            '<td>' + esc(d.updated_by_name || '-') + '</td>' +
-            '<td>' + fmtTime(d.updated_at) + '</td>' +
+            '<td class="col-doc-secondary">' + (d.chunk_count || 0) + '</td>' +
             '<td>' + indexTag(d.index_status) + '</td>' +
-            '<td><div class="row-actions">' +
+            '<td class="col-status">' + statusTag(d.status) + '</td>' +
+            '<td class="col-doc-secondary">' + fmtTime(d.updated_at) + '</td>' +
+            '<td class="col-actions"><div class="row-actions">' +
             '<button class="btn text sm" onclick="previewDoc(' + d.id + ')">预览</button>' +
             '<button class="btn text sm" onclick="openDocModal(' + d.id + ')">编辑</button>' +
             '<button class="btn text sm" onclick="toggleDoc(' + d.id + ',\'' + d.status + '\')">' + (d.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" onclick="reindexDoc(' + d.id + ')">重索引</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteDoc(' + d.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<table><thead><tr><th>标题</th><th>文件夹</th><th>类型</th><th>分块方式</th><th>分块数</th><th>更新人</th><th>更新时间</th><th>索引状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        panel.innerHTML = '<div class="table-shell"><table class="docs-table"><thead><tr><th class="col-title">标题</th><th class="col-doc-secondary">文件夹</th><th class="col-doc-secondary">分类 / 标签</th><th>分块方式</th><th class="col-doc-secondary">分块数</th><th>索引状态</th><th class="col-status">状态</th><th class="col-doc-secondary">更新时间</th><th class="col-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function previewDoc(id) {
         const data = await api('/bases/' + kbId + '/docs/' + id);
@@ -1239,9 +1353,15 @@ async def knowledge_page():
 
     // ── FAQ ──
     async function loadFaqs() {
-        const data = await api('/bases/' + kbId + '/faqs?page_size=1000');
-        faqsCache = data.items || [];
-        renderFaqs();
+        renderPanelState('faqsPanel', 'loading-state', '正在加载 FAQ…');
+        try {
+            const data = await api('/bases/' + kbId + '/faqs?page_size=1000');
+            faqsCache = data.items || [];
+            renderFaqs();
+        } catch (e) {
+            renderPanelState('faqsPanel', 'error-state', 'FAQ 加载失败，请检查网络后重试。', 'loadFaqs');
+            toast('FAQ 加载失败');
+        }
     }
     function renderFaqs() {
         const panel = document.getElementById('faqsPanel');
@@ -1249,21 +1369,25 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(f => Number(f.folder_id) === currentFolderId);
         const kw = (document.getElementById('faqSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(f => (f.question || '').toLowerCase().includes(kw) || (f.answer || '').toLowerCase().includes(kw));
-        if (!items.length) { panel.innerHTML = '<div class="empty">暂无 FAQ</div>'; return; }
+        if (!items.length) {
+            renderPanelState('faqsPanel', 'empty-state', (currentFolderId || kw) ? '没有符合筛选条件的 FAQ' : '尚无 FAQ');
+            return;
+        }
         const rows = items.map(f => '<tr>' +
-            '<td><div class="cell-title">' + esc(f.question) + '</div></td>' +
-            '<td>' + esc((f.answer || '').slice(0, 40) + ((f.answer || '').length > 40 ? '…' : '')) + '</td>' +
-            '<td>' + esc(folderName(f.folder_id)) + '</td>' +
-            '<td>' + esc(f.category || '-') + '</td>' +
-            '<td>' + (f.hit_count || 0) + '</td>' +
-            '<td>' + esc(f.updated_by_name || '-') + '</td>' +
-            '<td>' + statusTag(f.status) + '</td>' +
-            '<td><div class="row-actions">' +
+            '<td class="col-title"><div class="cell-title">' + esc(f.question) + '</div></td>' +
+            '<td><div class="faq-answer-summary" title="' + esc(f.answer || '') + '">' + esc((f.answer || '').slice(0, 80) + ((f.answer || '').length > 80 ? '…' : '')) + '</div></td>' +
+            '<td class="col-faq-secondary">' + esc(folderName(f.folder_id)) + '</td>' +
+            '<td class="col-faq-secondary">' + esc(f.category || '-') + '</td>' +
+            '<td class="col-faq-secondary">' + (f.alias_count || 0) + '</td>' +
+            '<td class="col-faq-secondary">' + (f.hit_count || 0) + '</td>' +
+            '<td class="col-status">' + statusTag(f.status) + '</td>' +
+            '<td class="col-faq-secondary">' + esc(fmtTime(f.updated_at) || '-') + '</td>' +
+            '<td class="col-actions"><div class="row-actions">' +
             '<button class="btn text sm" onclick="openFaqModal(' + f.id + ')">编辑</button>' +
             '<button class="btn text sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteFaq(' + f.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<table><thead><tr><th>标准问</th><th>答案</th><th>文件夹</th><th>分类</th><th>命中</th><th>更新人</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table>';
+        panel.innerHTML = '<div class="table-shell"><table class="faq-table"><thead><tr><th class="col-title">问题</th><th>答案摘要</th><th class="col-faq-secondary">文件夹</th><th class="col-faq-secondary">分类</th><th class="col-faq-secondary">别名数</th><th class="col-faq-secondary">命中数</th><th class="col-status">状态</th><th class="col-faq-secondary">更新时间</th><th class="col-actions">操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function openFaqModal(id) {
         let f = null;
@@ -1292,9 +1416,15 @@ async def knowledge_page():
 
     // ── 图片 ──
     async function loadImages() {
-        const data = await api('/bases/' + kbId + '/images?page_size=500');
-        imagesCache = data.items || [];
-        renderImages();
+        renderPanelState('imgGrid', 'loading-state', '正在加载图片…');
+        try {
+            const data = await api('/bases/' + kbId + '/images?page_size=500');
+            imagesCache = data.items || [];
+            renderImages();
+        } catch (e) {
+            renderPanelState('imgGrid', 'error-state', '图片加载失败，请检查网络后重试。', 'loadImages');
+            toast('图片加载失败');
+        }
     }
     function renderImages() {
         const grid = document.getElementById('imgGrid');
@@ -1302,7 +1432,10 @@ async def knowledge_page():
         if (currentFolderId) items = items.filter(i => Number(i.folder_id) === currentFolderId);
         const kw = (document.getElementById('imgSearch').value || '').trim().toLowerCase();
         if (kw) items = items.filter(i => (i.caption || '').toLowerCase().includes(kw));
-        if (!items.length) { grid.innerHTML = '<div class="empty">暂无图片</div>'; return; }
+        if (!items.length) {
+            renderPanelState('imgGrid', 'empty-state', (currentFolderId || kw) ? '没有符合筛选条件的图片' : '尚无图片');
+            return;
+        }
         grid.innerHTML = items.map(i => {
             const src = i.file_path ? ('/uploads/' + i.file_path) : '';
             const phClass = 'ph ph-' + ((Number(i.id) % 6) + 1);
@@ -1442,11 +1575,15 @@ async def knowledge_page():
     function renderBatchFiles() {
         const wrap = document.getElementById('batchFileList');
         if (!batchFiles.length) { wrap.innerHTML = '<div class="empty" style="padding:20px">尚未选择文件</div>'; updateBatchConfirm(); return; }
-        wrap.innerHTML = batchFiles.map((f, i) => {
+        const successCount = batchFiles.filter(f => f.status === 'success').length;
+        const failedCount = batchFiles.filter(f => f.status === 'failed').length;
+        const summary = (successCount || failedCount) ? '<div class="batch-result-summary"><span>入库结果：成功 ' + successCount + ' 个，失败 ' + failedCount + ' 个</span>' +
+            (failedCount ? '<button class="btn ghost sm" onclick="retryBatchFailures()">重试失败项</button>' : '') + '</div>' : '';
+        wrap.innerHTML = summary + batchFiles.map((f, i) => {
             const ext = (f.file_name.split('.').pop() || '').toLowerCase();
             const meta = (ext === 'md' ? 'Markdown' : '纯文本') + ' · ' + fmtSize(f.size);
             let reco = '';
-            if (f.status === 'done') {
+            if (f.status === 'done' || f.status === 'failed') {
                 reco = '<div class="reco">' +
                     '<div class="grp"><label>分块方式</label><select id="bm_' + i + '" onchange="batchFiles[' + i + '].method=this.value">' + chunkMethodOptions(f.method) + '</select></div>' +
                     '<div class="grp"><label>目标大小（字）</label><input id="bs_' + i + '" type="number" value="' + f.chunk_size + '" onchange="batchFiles[' + i + '].chunk_size=Number(this.value)||0"></div>' +
@@ -1454,12 +1591,17 @@ async def knowledge_page():
                     '<div class="reason">🤖 <b>推荐理由：</b>' + esc(f.reason || '（无）') + '</div>' +
                     '</div>';
             }
+            const statusText = f.status === 'analyzing' ? '⏳ 分析中…' :
+                f.status === 'uploading' ? '⏳ 入库中…' :
+                f.status === 'success' ? '✓ 入库成功' :
+                f.status === 'failed' ? '✕ 入库失败' : '✓ 已分析';
+            const errorLine = f.status === 'failed' ? '<div class="batch-error">' + esc(f.error || '入库失败，请重试') + '</div>' : '';
             return '<div class="file-item">' +
                 '<div class="row">' +
                 '<div class="fico">📄</div>' +
                 '<div class="finfo"><div class="fname">' + esc(f.file_name) + '</div><div class="fmeta">' + meta + '</div></div>' +
-                '<div class="fstatus ' + (f.status === 'analyzing' ? 'analyzing' : 'done') + '">' + (f.status === 'analyzing' ? '⏳ 分析中…' : '✓ 已分析') + '</div>' +
-                '</div>' + reco +
+                '<div class="fstatus ' + f.status + '">' + statusText + '</div>' +
+                '</div>' + errorLine + reco +
                 '</div>';
         }).join('');
         updateBatchConfirm();
@@ -1470,50 +1612,80 @@ async def knowledge_page():
         btn.disabled = !ready;
         btn.textContent = ready ? ('确认入库（' + ready + ' 个文件）') : '确认入库';
     }
+    function retryBatchFailures() {
+        const failed = batchFiles.filter(f => f.status === 'failed');
+        if (!failed.length) return toast('暂无失败项');
+        failed.forEach(f => { f.status = 'done'; f.error = ''; });
+        confirmBatch();
+    }
     async function confirmBatch() {
         const ready = batchFiles.filter(f => f.status === 'done');
         if (!ready.length) return toast('暂无可入库文件');
         const files = ready.map(f => ({ file_name: f.file_name, content: f.content, category: '', folder_id: f.folder_id, chunk_method: f.method, chunk_size: f.chunk_size }));
         const btn = document.getElementById('batchConfirmBtn');
         btn.disabled = true; btn.textContent = '入库中…';
+        ready.forEach(f => { f.status = 'uploading'; f.error = ''; });
+        renderBatchFiles();
         try {
             const r = await api('/bases/' + kbId + '/docs/upload-batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ files: files }) });
             const results = r.results || [];
+            ready.forEach((f, i) => {
+                const result = results[i] || { ok: false, error: '服务未返回该文件的处理结果' };
+                f.status = result.ok ? 'success' : 'failed';
+                f.error = result.ok ? '' : String(result.error || '入库失败，请重试');
+            });
             const ok = results.filter(x => x.ok).length;
-            const fail = results.length - ok;
+            const fail = ready.length - ok;
             let msg = '已入库 ' + ok + ' 个文档';
             if (fail) msg += '，失败 ' + fail + ' 个';
             toast(msg);
-            if (fail) {
-                const errs = results.filter(x => !x.ok).map(x => x.file_name + '：' + x.error).join('；');
-                if (errs) alert(errs);
+            renderBatchFiles();
+            if (!fail) {
+                batchFiles = [];
+                document.getElementById('batchFileInput').value = '';
+                closeModal('batchMask');
             }
-        } catch (e) { alert(e.message); }
-        closeModal('batchMask');
-        docsCache = null;
-        loadDocs();
+            if (ok) { docsCache = null; loadDocs(); }
+        } catch (e) {
+            ready.forEach(f => { f.status = 'failed'; f.error = String(e.message || '入库请求失败，请重试'); });
+            renderBatchFiles();
+            toast('入库请求失败，失败项可重试');
+        }
+        if (batchFiles.some(f => f.status === 'failed')) updateBatchConfirm();
     }
 
     // ── 设置 ──
     async function loadSettings() {
-        await loadBases();
-        const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
-        let imgTotal = 0;
-        try { const img = await api('/bases/' + kbId + '/images?page_size=1'); imgTotal = img.total || 0; } catch (e) {}
-        document.getElementById('statDocs').textContent = b.doc_count || 0;
-        document.getElementById('statChunks').textContent = b.chunk_count || 0;
-        document.getElementById('statFaqs').textContent = b.faq_count || 0;
-        document.getElementById('statImages').textContent = imgTotal;
-        document.getElementById('baseName').textContent = b.name || '-';
-        document.getElementById('baseDesc').textContent = b.description || '暂无描述';
-        document.getElementById('baseModel').textContent = b.embedding_model || '-';
-        document.getElementById('baseCreator').textContent = b.created_by_name || '-';
-        document.getElementById('baseUpdater').textContent = b.updated_by_name || '-';
-        document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
-        document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
-        document.getElementById('baseStatus').innerHTML = statusTag(b.status);
-        const tbtn = document.getElementById('baseToggleBtn');
-        if (tbtn) tbtn.textContent = b.status === 'active' ? '停用' : '启用';
+        renderSettingsState('loading-state', '正在加载设置…');
+        try {
+            await loadBases();
+            const b = bases.find(x => Number(x.id) === Number(kbId)) || {};
+            let imgTotal = 0;
+            let imageStatFailed = false;
+            try { const img = await api('/bases/' + kbId + '/images?page_size=1'); imgTotal = img.total || 0; }
+            catch (e) { imageStatFailed = true; }
+            document.getElementById('statDocs').textContent = b.doc_count || 0;
+            document.getElementById('statChunks').textContent = b.chunk_count || 0;
+            document.getElementById('statFaqs').textContent = b.faq_count || 0;
+            document.getElementById('statImages').textContent = imgTotal;
+            document.getElementById('baseName').textContent = b.name || '-';
+            document.getElementById('baseDesc').textContent = b.description || '暂无描述';
+            document.getElementById('baseModel').textContent = b.embedding_model || '-';
+            document.getElementById('baseCreator').textContent = b.created_by_name || '-';
+            document.getElementById('baseUpdater').textContent = b.updated_by_name || '-';
+            document.getElementById('baseCreatedAt').textContent = fmtTime(b.created_at);
+            document.getElementById('baseUpdatedAt').textContent = fmtTime(b.updated_at);
+            document.getElementById('baseStatus').innerHTML = statusTag(b.status);
+            const tbtn = document.getElementById('baseToggleBtn');
+            if (tbtn) tbtn.textContent = b.status === 'active' ? '停用' : '启用';
+            if (imageStatFailed) {
+                renderSettingsState('error-state', '图片统计加载失败，其他设置信息仍可使用。', 'loadSettings');
+                toast('图片统计加载失败');
+            } else renderSettingsState('', '');
+        } catch (e) {
+            renderSettingsState('error-state', '设置加载失败，请检查网络后重试。', 'loadSettings');
+            toast('设置加载失败');
+        }
     }
 
     (async function init() {
@@ -1524,6 +1696,7 @@ async def knowledge_page():
         }
     })();
 </script>
+</div>
 </body>
 </html>
     """
