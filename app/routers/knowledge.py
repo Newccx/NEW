@@ -670,6 +670,7 @@ async def knowledge_page():
     .method-badge { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--brand-bg); color: var(--brand); font-size: 12px; font-weight: 500; }
 
     .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; padding: 16px; }
+    .image-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; padding: 14px; }
     .img-card { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff; transition: box-shadow .15s, transform .15s; }
     .img-card:hover { box-shadow: var(--shadow); transform: translateY(-2px); }
     .img-thumb { height: 110px; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
@@ -696,6 +697,12 @@ async def knowledge_page():
     .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
     .stat .n { font-size: 24px; font-weight: 600; }
     .stat .l { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+    .faq-answer-summary { max-width: 360px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .settings-section { margin-bottom: 16px; }
+    .settings-section:last-child { margin-bottom: 0; }
+    .settings-section-title { margin: 0 0 8px; color: var(--text-2); font-size: 13px; font-weight: 600; }
+    .settings-danger { border-color: #ffccc7; }
+    .settings-danger .card-head { background: var(--danger-bg); }
 
     .toast { position: fixed; right: 20px; bottom: 20px; z-index: 400; padding: 10px 16px; border-radius: 8px; background: #fff; border: 1px solid var(--border); box-shadow: var(--shadow); display: none; font-size: 13px; }
     .toast.show { display: block; }
@@ -774,25 +781,27 @@ async def knowledge_page():
                 <div class="search"><input id="imgSearch" placeholder="搜索图片描述" oninput="renderImages()"></div>
             </div>
             <div class="card">
-                <div class="img-grid" id="imgGrid"></div>
+                <div class="img-grid image-grid" id="imgGrid"></div>
             </div>
         </div>
 
         <div id="tab-settings" style="display:none">
             <div id="settingsPanel" data-panel="settings" aria-label="知识库设置">
+            <section class="settings-section" aria-labelledby="settings-overview-title">
+            <h3 class="settings-section-title" id="settings-overview-title">概览统计</h3>
             <div class="stat-grid">
                 <div class="stat"><div class="n" id="statDocs">0</div><div class="l">文档总数</div></div>
                 <div class="stat"><div class="n" id="statChunks">0</div><div class="l">分块总数</div></div>
                 <div class="stat"><div class="n" id="statFaqs">0</div><div class="l">FAQ 问答对</div></div>
                 <div class="stat"><div class="n" id="statImages">0</div><div class="l">图片素材</div></div>
             </div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-basic-title">
             <div class="card">
                 <div class="card-head">
-                    <div><span class="t">基本信息</span></div>
+                    <div><span class="t" id="settings-basic-title">基本信息</span></div>
                     <div class="row-actions">
                         <button class="btn text sm" onclick="openBaseModal(kbId)">编辑</button>
-                        <button class="btn text sm" id="baseToggleBtn" onclick="toggleBase()">停用</button>
-                        <button class="btn text sm" style="color:var(--danger)" onclick="deleteBase()">删除</button>
                     </div>
                 </div>
                 <div style="padding:6px 20px 16px">
@@ -804,10 +813,26 @@ async def knowledge_page():
                         <div class="desc-row"><span class="k">最后更新人</span><span class="v" id="baseUpdater">-</span></div>
                         <div class="desc-row"><span class="k">创建时间</span><span class="v" id="baseCreatedAt">-</span></div>
                         <div class="desc-row"><span class="k">更新时间</span><span class="v" id="baseUpdatedAt">-</span></div>
-                        <div class="desc-row"><span class="k">状态</span><span class="v" id="baseStatus">-</span></div>
                     </div>
                 </div>
             </div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-management-title">
+                <h3 class="settings-section-title" id="settings-management-title">状态与管理</h3>
+                <div class="card"><div class="card-head">
+                    <div><span class="t">知识库状态</span><span class="sub">启停会影响知识库的可用性</span></div>
+                    <button class="btn ghost sm" id="baseToggleBtn" onclick="toggleBase()">停用</button>
+                </div><div style="padding:6px 20px 16px"><div class="desc-list">
+                    <div class="desc-row"><span class="k">当前状态</span><span class="v" id="baseStatus">-</span></div>
+                </div></div></div>
+            </section>
+            <section class="settings-section" aria-labelledby="settings-danger-title">
+                <h3 class="settings-section-title" id="settings-danger-title">危险操作</h3>
+                <div class="card settings-danger"><div class="card-head">
+                    <div><span class="t">删除知识库</span><span class="sub">此操作需确认，且不可恢复</span></div>
+                    <button class="btn danger sm" onclick="deleteBase()">删除</button>
+                </div></div>
+            </section>
             </div>
         </div>
     </main>
@@ -1279,18 +1304,14 @@ async def knowledge_page():
         if (!items.length) { panel.innerHTML = '<div class="empty">暂无 FAQ</div>'; return; }
         const rows = items.map(f => '<tr>' +
             '<td><div class="cell-title">' + esc(f.question) + '</div></td>' +
-            '<td>' + esc((f.answer || '').slice(0, 40) + ((f.answer || '').length > 40 ? '…' : '')) + '</td>' +
-            '<td>' + esc(folderName(f.folder_id)) + '</td>' +
-            '<td>' + esc(f.category || '-') + '</td>' +
-            '<td>' + (f.hit_count || 0) + '</td>' +
-            '<td>' + esc(f.updated_by_name || '-') + '</td>' +
-            '<td>' + statusTag(f.status) + '</td>' +
+            '<td><div class="faq-answer-summary" title="' + esc(f.answer || '') + '">' + esc((f.answer || '').slice(0, 80) + ((f.answer || '').length > 80 ? '…' : '')) + '</div></td>' +
+            '<td>' + esc(fmtTime(f.updated_at) || '-') + '</td>' +
             '<td><div class="row-actions">' +
             '<button class="btn text sm" onclick="openFaqModal(' + f.id + ')">编辑</button>' +
             '<button class="btn text sm" onclick="toggleFaq(' + f.id + ',\'' + f.status + '\')">' + (f.status === 'active' ? '停用' : '启用') + '</button>' +
             '<button class="btn text sm" style="color:var(--danger)" onclick="deleteFaq(' + f.id + ')">删除</button>' +
             '</div></td></tr>').join('');
-        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>标准问</th><th>答案</th><th>文件夹</th><th>分类</th><th>命中</th><th>更新人</th><th>状态</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+        panel.innerHTML = '<div class="table-shell"><table><thead><tr><th>问题</th><th>答案摘要</th><th>更新时间</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     }
     async function openFaqModal(id) {
         let f = null;

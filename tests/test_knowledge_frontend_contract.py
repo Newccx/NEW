@@ -129,3 +129,10 @@ def test_document_console_controls_present():
         assert text in src
     for operation in ("openDocModal(0)", "openBatchUpload()", "reindexDoc", "toggleDoc", "deleteDoc"):
         assert operation in src
+
+
+def test_secondary_console_sections_present():
+    src = _page_src()
+    for marker in ("faq-answer-summary", "image-grid", "settings-section", "previewImage", "deleteImage"):
+        assert marker in src
+    assert "检索分析" not in src
