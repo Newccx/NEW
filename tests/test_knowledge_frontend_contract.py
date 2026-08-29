@@ -99,3 +99,18 @@ def test_base_edit_entry_present():
     """设置页「基本信息」卡片头存在编辑入口"""
     src = _page_src()
     assert "openBaseModal(kbId)" in src, "缺少设置页编辑知识库入口"
+
+
+def test_console_shell_and_existing_tabs_only():
+    src = _page_src()
+    assert 'class="kb-console"' in src
+    assert 'id="folderTree"' in src
+    assert all('data-tab="' + tab + '"' in src for tab in ("docs", "faqs", "images", "settings"))
+    assert 'data-tab="analytics"' not in src
+    assert 'data-tab="recycle"' not in src
+
+
+def test_console_toolbar_anchors_present():
+    src = _page_src()
+    for anchor in ("docsToolbar", "faqToolbar", "imagesToolbar", "settingsPanel"):
+        assert f'id="{anchor}"' in src

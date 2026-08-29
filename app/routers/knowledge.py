@@ -695,6 +695,8 @@ async def knowledge_page():
 </head>
 <body>
 
+<div class="kb-console">
+
 <div class="header">
     <div class="logo"><span class="dot">📚</span> 知识库管理</div>
     <div class="right">
@@ -722,7 +724,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-docs">
-            <div class="toolbar">
+            <div class="toolbar" id="docsToolbar">
                 <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
                 <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
                 <div class="spacer"></div>
@@ -735,7 +737,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-faqs" style="display:none">
-            <div class="toolbar">
+            <div class="toolbar" id="faqToolbar">
                 <button class="btn ghost" onclick="openFaqModal(0)">＋ 新增 FAQ</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="faqSearch" placeholder="搜索标准问 / 答案" oninput="renderFaqs()"></div>
@@ -747,7 +749,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-images" style="display:none">
-            <div class="toolbar">
+            <div class="toolbar" id="imagesToolbar">
                 <button class="btn" onclick="openImageUpload()">⬆ 上传图片</button>
                 <div class="spacer"></div>
                 <div class="search"><input id="imgSearch" placeholder="搜索图片描述" oninput="renderImages()"></div>
@@ -758,6 +760,7 @@ async def knowledge_page():
         </div>
 
         <div id="tab-settings" style="display:none">
+            <div id="settingsPanel" data-panel="settings" aria-label="知识库设置">
             <div class="stat-grid">
                 <div class="stat"><div class="n" id="statDocs">0</div><div class="l">文档总数</div></div>
                 <div class="stat"><div class="n" id="statChunks">0</div><div class="l">分块总数</div></div>
@@ -785,6 +788,7 @@ async def knowledge_page():
                         <div class="desc-row"><span class="k">状态</span><span class="v" id="baseStatus">-</span></div>
                     </div>
                 </div>
+            </div>
             </div>
         </div>
     </main>
@@ -1524,6 +1528,7 @@ async def knowledge_page():
         }
     })();
 </script>
+</div>
 </body>
 </html>
     """
