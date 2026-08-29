@@ -741,13 +741,82 @@ async def knowledge_page():
     @media (max-width: 520px) {
         .stat-grid { grid-template-columns: 1fr; }
     }
+
+    /* ── 企业知识库控制台 v2：与旧卡片式后台分离的屏幕骨架 ── */
+    body { background: #fff; color: #172033; }
+    .console-topbar { height: 68px; padding: 0 32px; background: #071a38; border-bottom: 1px solid rgba(255,255,255,.12); box-shadow: none; }
+    .console-topbar .logo { gap: 12px; font-size: 19px; letter-spacing: -.2px; }
+    .console-topbar .logo .dot { width: 32px; height: 32px; border-radius: 9px; background: #176bff; font-size: 16px; }
+    .console-topbar .logo::after { content: '企业知识资产管理中心'; margin-left: 10px; padding-left: 16px; border-left: 1px solid rgba(255,255,255,.22); color: rgba(255,255,255,.67); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+    .console-topbar .right { gap: 12px; }
+    .console-topbar .right a { padding: 7px 9px; border-radius: 6px; }
+    .console-topbar .right a:hover { background: rgba(255,255,255,.1); }
+    .console-topbar .kb-switch select { min-width: 270px; height: 38px; border-radius: 7px; background: rgba(255,255,255,.10); }
+    .console-topbar .btn.sm { height: 38px; border-radius: 7px; font-size: 13px; }
+    .console-nav { height: 56px; display: flex; align-items: stretch; gap: 0; padding: 0 34px; background: #09234b; color: rgba(255,255,255,.72); box-shadow: 0 3px 10px rgba(5,22,52,.12); position: relative; z-index: 90; }
+    .console-nav .tab { display: inline-flex; align-items: center; height: 56px; padding: 0 28px; bottom: 0; border: 0; border-bottom: 3px solid transparent; color: rgba(255,255,255,.73); font-size: 15px; font-weight: 500; }
+    .console-nav .tab:hover { color: #fff; background: rgba(255,255,255,.045); }
+    .console-nav .tab.active { color: #fff; border-bottom-color: #3f8cff; background: rgba(255,255,255,.06); }
+    .workspace-shell { min-height: calc(100vh - 124px); background: #fff; }
+    .directory-rail { width: 318px; padding: 24px 18px; border-right: 1px solid #e6ebf3; box-shadow: none; background: #fff; }
+    .directory-rail .side-title { padding: 0 8px 14px; color: #172033; font-size: 17px; font-weight: 700; letter-spacing: -.2px; }
+    .directory-rail .side-title::after { content: '目录'; margin-left: 8px; color: #8490a2; font-size: 12px; font-weight: 400; letter-spacing: 0; }
+    .directory-rail .tree { border-top: 1px solid #edf0f5; padding-top: 10px; }
+    .directory-rail .tree-item { height: 36px; padding: 0 10px; border-radius: 6px; color: #526177; font-size: 13px; }
+    .directory-rail .tree-item:hover { background: #f3f7ff; color: #176bff; }
+    .directory-rail .tree-item.active { background: #eaf2ff; color: #176bff; font-weight: 600; }
+    .directory-rail .tree-item .ico { color: #176bff; }
+    .directory-rail .tree-item .cnt { color: #8995a7; }
+    .directory-rail .side-add { height: 38px; margin: 18px 0 0; border-radius: 6px; border-color: #cfd8e6; color: #5e6c80; }
+    .directory-rail .side-add:hover { background: #f5f9ff; }
+    .data-canvas { padding: 28px 30px 40px; background: #fff; }
+    .command-bar { min-height: 54px; gap: 12px; margin-bottom: 20px; padding: 0; border-bottom: 1px solid #edf0f5; }
+    .command-bar .btn { height: 40px; padding: 0 18px; border-radius: 6px; font-size: 14px; box-shadow: none; }
+    .command-bar .btn.ghost { background: #fff; color: #354156; }
+    .command-bar .docs-filter-group { gap: 10px; padding: 0; border: 0; background: transparent; }
+    .command-bar .docs-filter-group select { height: 38px; min-width: 124px; padding-left: 12px; border-color: #dce3ed; border-radius: 6px; font-size: 13px; background: #fff; }
+    .command-bar .search input { width: 250px; height: 38px; border-radius: 6px; border-color: #dce3ed; }
+    .command-bar .search::before { top: 10px; }
+    .data-grid-shell { border: 1px solid #e3e9f2; border-radius: 5px; box-shadow: none; overflow: visible; }
+    .data-grid-shell .card-head { min-height: 60px; padding: 0 20px; background: #fff; border-bottom: 1px solid #e3e9f2; }
+    .data-grid-shell .card-head .t { font-size: 16px; color: #172033; }
+    .data-grid-shell .card-head .sub { color: #7d899a; }
+    .data-grid-shell .table-shell { border: 0; border-radius: 0; }
+    .data-grid-shell table { min-width: 900px; }
+    .data-grid-shell th, .data-grid-shell td { padding: 15px 16px; font-size: 13px; }
+    .data-grid-shell th { background: #f7f9fc; color: #58667a; font-weight: 600; border-bottom-color: #dfe6f0; }
+    .data-grid-shell tbody tr:hover { background: #f8fbff; }
+    .data-grid-shell .cell-title { color: #176bff; font-weight: 600; }
+    .data-grid-shell .row-actions { gap: 6px; }
+    .data-grid-shell .btn.text { color: #176bff; }
+    .data-grid-shell .status-chip, .data-grid-shell .tag { border-radius: 4px; padding: 3px 8px; }
+    #tab-faqs .card, #tab-images .card, #tab-settings .card { border-radius: 5px; box-shadow: none; }
+    #tab-faqs .toolbar, #tab-images .toolbar { min-height: 54px; border-bottom: 1px solid #edf0f5; margin-bottom: 20px; }
+    #tab-faqs .toolbar .btn, #tab-images .toolbar .btn { height: 40px; border-radius: 6px; }
+    #tab-faqs .search input, #tab-images .search input { height: 38px; }
+    #tab-faqs .search::before, #tab-images .search::before { top: 10px; }
+    @media (max-width: 900px) {
+        .console-topbar { height: auto; min-height: 62px; padding: 10px 16px; }
+        .console-topbar .logo::after { display: none; }
+        .console-topbar .kb-switch select { min-width: 180px; }
+        .console-nav { height: 48px; padding: 0 8px; overflow-x: auto; }
+        .console-nav .tab { height: 48px; padding: 0 17px; font-size: 14px; white-space: nowrap; }
+        .workspace-shell { min-height: auto; }
+        .directory-rail { width: 100%; max-height: 36vh; padding: 14px 16px; }
+        .data-canvas { padding: 20px 16px 30px; }
+        .command-bar { padding-bottom: 14px; }
+        .command-bar .docs-filter-group { width: 100%; }
+        .command-bar .docs-filter-group select { flex: 1; min-width: 120px; }
+        .command-bar .search, .command-bar .search input { width: 100%; }
+        .data-grid-shell { overflow: hidden; }
+    }
 </style>
 </head>
 <body>
 
 <div class="kb-console">
 
-<div class="header">
+<div class="header console-topbar">
     <div class="logo"><span class="dot">📚</span> 知识库管理</div>
     <div class="right">
         <div class="kb-switch">
@@ -758,23 +827,23 @@ async def knowledge_page():
     </div>
 </div>
 
-<div class="layout">
-    <aside class="sidebar">
+<nav class="console-nav" aria-label="知识库管理页签">
+    <div class="tab active" data-tab="docs" onclick="switchTab('docs')">文档管理</div>
+    <div class="tab" data-tab="faqs" onclick="switchTab('faqs')">FAQ 管理</div>
+    <div class="tab" data-tab="images" onclick="switchTab('images')">图片管理</div>
+    <div class="tab" data-tab="settings" onclick="switchTab('settings')">知识库设置</div>
+</nav>
+
+<div class="layout workspace-shell">
+    <aside class="sidebar directory-rail">
         <div class="side-title">文件夹</div>
         <ul class="tree" id="folderTree"></ul>
         <div class="side-add" onclick="openFolderModal(0)">＋ 新建文件夹</div>
     </aside>
 
-    <main class="main">
-        <div class="tabs">
-            <div class="tab active" data-tab="docs" onclick="switchTab('docs')">文档管理</div>
-            <div class="tab" data-tab="faqs" onclick="switchTab('faqs')">FAQ 管理</div>
-            <div class="tab" data-tab="images" onclick="switchTab('images')">图片管理</div>
-            <div class="tab" data-tab="settings" onclick="switchTab('settings')">知识库设置</div>
-        </div>
-
+    <main class="main data-canvas">
         <div id="tab-docs">
-            <div class="toolbar console-toolbar" id="docsToolbar">
+            <div class="toolbar console-toolbar command-bar" id="docsToolbar">
                 <button class="btn" onclick="openBatchUpload()">⬆ 批量上传</button>
                 <button class="btn ghost" onclick="openDocModal(0)">＋ 新增文档</button>
                 <div class="spacer"></div>
@@ -791,7 +860,7 @@ async def knowledge_page():
                     <div class="search"><input id="docSearch" placeholder="搜索标题 / 内容关键字" oninput="renderDocs()"></div>
                 </div>
             </div>
-            <div class="card">
+            <div class="card data-grid-shell">
                 <div class="card-head"><div><span class="t">文档列表</span><span class="sub" id="docFolderLabel">当前文件夹：全部文件</span></div></div>
                 <div id="docsPanel"></div>
             </div>

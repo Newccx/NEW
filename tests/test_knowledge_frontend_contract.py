@@ -207,3 +207,18 @@ def test_batch_mixed_results_remain_visible_and_retryable():
     assert "f.status = result.ok ? 'success' : 'failed'" in confirm
     assert "batchFiles.some(f => f.status === 'failed')" in confirm
     assert re.search(r"if \(!fail\)\s*\{[^}]*batchFiles = \[\][^}]*closeModal\('batchMask'\)", confirm, re.S)
+
+
+def test_enterprise_console_uses_the_approved_screen_composition():
+    """防止把完整控制台重设计退化成旧页面的轻量换色。"""
+    src = _page_src()
+    for marker in (
+        "console-topbar",
+        "console-nav",
+        "workspace-shell",
+        "directory-rail",
+        "data-canvas",
+        "command-bar",
+        "data-grid-shell",
+    ):
+        assert re.search(rf'class="[^"\\n]*\\b{marker}\\b', src)
