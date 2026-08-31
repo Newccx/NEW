@@ -3,7 +3,7 @@
 覆盖 normalize_question 与 chunk_text 两个可独立验证的纯函数。
 """
 
-from app.services.knowledge_service import normalize_question, chunk_text
+from app.services.knowledge_service import normalize_question, chunk_text, _parse_roles, _is_visible
 
 
 # ============================================================
@@ -79,3 +79,46 @@ def test_chunk_normalizes_crlf():
     result = chunk_text("第一段\r\n\r\n第二段")
     assert len(result) >= 1
     assert "第一段" in result[0]
+
+
+# ============================================================
+# _parse_roles / _is_visible：文档级可见范围过滤
+# ============================================================
+
+def test_parse_roles_splits_and_strips():
+    """逗号分隔 role_code 解析为去空 set；空/None 返回空 set"""
+    assert _parse_roles("sales,purchase") == {"sales", "purchase"}
+    assert _parse_roles(" sales , purchase ,") == {"sales", "purchase"}
+    assert _parse_roles("") == set()
+    assert _parse_roles(None) == set()
+
+
+def test_is_visible_unmarked_visible_to_all():
+    """未标记（空 visible_roles）= 全可见"""
+    assert _is_visible(["sales"], False, "") is True
+    assert _is_visible([], False, None) is True
+
+
+def test_is_visible_super_admin_visible():
+    """超级管理员全可见，无视角色交集"""
+    assert _is_visible(["other"], True, "sales,purchase") is True
+
+
+def test_is_visible_none_roles_bypass():
+    """roles=None（调用方未启用鉴权，如管理端）一律可见"""
+    assert _is_visible(None, False, "sales,purchase") is True
+
+
+def test_is_visible_intersection():
+    """用户角色与可见角色有交集 → 可见"""
+    assert _is_visible(["sales"], False, "sales,purchase") is True
+
+
+def test_is_visible_no_intersection():
+    """用户角色与可见角色无交集 → 不可见"""
+    assert _is_visible(["hr"], False, "sales,purchase") is False
+
+
+def test_is_visible_empty_roles_denied():
+    """用户无角色 + 文档有标记 → 不可见（最小授权）"""
+    assert _is_visible([], False, "sales") is False

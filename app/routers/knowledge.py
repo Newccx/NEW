@@ -43,6 +43,7 @@ class DocCreate(BaseModel):
     content: str
     category: str = ""
     tags: str = ""
+    visible_roles: str = ""
     folder_id: int = 0
     file_type: str = ""
     chunk_method: str = "paragraph"
@@ -66,6 +67,7 @@ class DocUpdate(BaseModel):
     content: Optional[str] = None
     category: Optional[str] = None
     tags: Optional[str] = None
+    visible_roles: Optional[str] = None
     folder_id: Optional[int] = None
     file_type: Optional[str] = None
 
@@ -82,6 +84,7 @@ class FaqCreate(BaseModel):
     question: str
     answer: str
     category: str = ""
+    visible_roles: str = ""
     aliases: Optional[list[str]] = None
     folder_id: int = 0
 
@@ -90,6 +93,7 @@ class FaqUpdate(BaseModel):
     question: Optional[str] = None
     answer: Optional[str] = None
     category: Optional[str] = None
+    visible_roles: Optional[str] = None
     aliases: Optional[list[str]] = None
     folder_id: Optional[int] = None
 
@@ -183,6 +187,7 @@ async def create_document(kb_id: int, body: DocCreate, user_info: dict = Depends
             user_info["tenant_id"], kb_id, body.title, body.content,
             body.category, body.tags, source_type="text", created_by=user_info.get("user_id"),
             folder_id=body.folder_id, file_type=body.file_type, chunk_method=body.chunk_method,
+            visible_roles=body.visible_roles,
         )
         return {"status": "ok", **result}
     except ValueError as e:
@@ -269,6 +274,7 @@ async def update_document(kb_id: int, doc_id: int, body: DocUpdate, user_info: d
         doc = await knowledge_service.update_document(
             user_info["tenant_id"], kb_id, doc_id, body.title, body.content, body.category, body.tags,
             body.folder_id, body.file_type, user_info.get("user_id"),
+            visible_roles=body.visible_roles,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -321,7 +327,7 @@ async def create_faq(kb_id: int, body: FaqCreate, user_info: dict = Depends(requ
         result = await knowledge_service.create_faq(
             user_info["tenant_id"], kb_id, body.question, body.answer,
             body.category, body.aliases, created_by=user_info.get("user_id"),
-            folder_id=body.folder_id,
+            folder_id=body.folder_id, visible_roles=body.visible_roles,
         )
         return {"status": "ok", **result}
     except ValueError as e:
@@ -341,7 +347,7 @@ async def update_faq(kb_id: int, faq_id: int, body: FaqUpdate, user_info: dict =
     try:
         faq = await knowledge_service.update_faq(
             user_info["tenant_id"], kb_id, faq_id, body.question, body.answer, body.category, body.aliases, body.folder_id,
-            updated_by=user_info.get("user_id"),
+            updated_by=user_info.get("user_id"), visible_roles=body.visible_roles,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

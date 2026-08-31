@@ -12,6 +12,7 @@ from typing import Optional
 from app.agent.llm_client import chat_with_stream
 from app.memory import session_memory
 from app.services import knowledge_service
+from app.services.permission_snapshot_service import permission_snapshot_service
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,17 @@ class KnowledgeAgent:
         """
         try:
             # 1. 统一知识检索（带租户隔离；FAQ 精确命中直接返回标准答案）
-            search_result = await knowledge_service.search(user_input, tenant_id, top_k=5)
+            # 角色鉴权：查实时权限快照取 roles + is_super_admin；失败按最小授权（roles=[]）降级
+            roles, is_super_admin = [], False
+            try:
+                snap = await permission_snapshot_service.get(user_id)
+                roles, is_super_admin = snap.roles, snap.is_super_admin
+            except Exception as exc:
+                logger.warning("读取知识检索权限快照失败，按最小授权处理 user_id=%s err=%s", user_id, exc)
+
+            search_result = await knowledge_service.search(
+                user_input, tenant_id, top_k=5, roles=roles, is_super_admin=is_super_admin,
+            )
 
             exact = search_result.get("exact")
             chunks = search_result.get("chunks", [])

@@ -632,7 +632,7 @@ async def list_documents(tenant_id: int, kb_id: int, page: int = 1, page_size: i
 async def create_document(tenant_id: int, kb_id: int, title: str, content: str, category: str = "",
                           tags: str = "", source_type: str = "text", file_name: str = "", created_by=None,
                           folder_id: int = 0, file_type: str = "", chunk_method: str = "paragraph",
-                          chunk_size: int | None = None) -> dict:
+                          chunk_size: int | None = None, visible_roles: str = "") -> dict:
     title = (title or "").strip()
     if not title or not content:
         raise ValueError("文档标题与正文不能为空")
@@ -643,14 +643,14 @@ async def create_document(tenant_id: int, kb_id: int, title: str, content: str, 
     doc_id = await _insert_get_id(
         """
         INSERT INTO knowledge_documents (tenant_id, kb_id, folder_id, title, source_type, file_type,
-            file_name, content, content_hash, category, tags, chunk_size, chunk_method, status, index_status, created_by)
+            file_name, content, content_hash, category, tags, visible_roles, chunk_size, chunk_method, status, index_status, created_by)
         VALUES (:tid, :kid, :folder_id, :title, :st, :file_type, :fn, :content, :chash, :category, :tags,
-            :chunk_size, :chunk_method, 'active', 'pending', :created_by)
+            :visible_roles, :chunk_size, :chunk_method, 'active', 'pending', :created_by)
         """,
         {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "title": title, "st": source_type,
          "file_type": file_type, "fn": file_name, "content": content, "chash": content_hash,
-         "category": category or "", "tags": tags or "", "chunk_size": use_chunk_size,
-         "chunk_method": chunk_method, "created_by": created_by},
+         "category": category or "", "tags": tags or "", "visible_roles": visible_roles or "",
+         "chunk_size": use_chunk_size, "chunk_method": chunk_method, "created_by": created_by},
     )
 
     chunks = _build_chunk_rows(content, use_chunk_size, chunk_method)
@@ -682,7 +682,8 @@ async def get_document(tenant_id: int, kb_id: int, doc_id: int) -> dict | None:
 
 
 async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, content=None, category=None,
-                          tags=None, folder_id=None, file_type=None, updated_by=None) -> dict | None:
+                          tags=None, folder_id=None, file_type=None, updated_by=None,
+                          visible_roles: str | None = None) -> dict | None:
     doc = await get_document(tenant_id, kb_id, doc_id)
     if doc is None:
         return None
@@ -696,6 +697,9 @@ async def update_document(tenant_id: int, kb_id: int, doc_id: int, title=None, c
     if tags is not None:
         sets.append("tags = :tags")
         params["tags"] = tags
+    if visible_roles is not None:
+        sets.append("visible_roles = :visible_roles")
+        params["visible_roles"] = visible_roles
     if folder_id is not None:
         if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
             raise ValueError("所属文件夹不存在")
@@ -911,7 +915,8 @@ async def _replace_aliases(tenant_id: int, kb_id: int, faq_id: int, aliases: lis
 
 
 async def create_faq(tenant_id: int, kb_id: int, question: str, answer: str, category: str = "",
-                     aliases: list[str] | None = None, created_by=None, folder_id: int = 0) -> dict:
+                     aliases: list[str] | None = None, created_by=None, folder_id: int = 0,
+                     visible_roles: str = "") -> dict:
     question = (question or "").strip()
     answer = (answer or "").strip()
     if not question or not answer:
@@ -921,11 +926,11 @@ async def create_faq(tenant_id: int, kb_id: int, question: str, answer: str, cat
         raise ValueError("所属文件夹不存在")
     faq_id = await _insert_get_id(
         """
-        INSERT INTO faq_pairs (tenant_id, kb_id, folder_id, question, normalized_question, answer, category, hit_count, status, index_status, created_by)
-        VALUES (:tid, :kid, :folder_id, :question, :norm, :answer, :category, 0, 'active', 'pending', :created_by)
+        INSERT INTO faq_pairs (tenant_id, kb_id, folder_id, question, normalized_question, answer, category, visible_roles, hit_count, status, index_status, created_by)
+        VALUES (:tid, :kid, :folder_id, :question, :norm, :answer, :category, :visible_roles, 0, 'active', 'pending', :created_by)
         """,
         {"tid": tenant_id, "kid": kb_id, "folder_id": folder_id, "question": question, "norm": norm, "answer": answer,
-         "category": category or "", "created_by": created_by},
+         "category": category or "", "visible_roles": visible_roles or "", "created_by": created_by},
     )
     if aliases:
         await _replace_aliases(tenant_id, kb_id, faq_id, aliases)
@@ -949,7 +954,7 @@ async def get_faq(tenant_id: int, kb_id: int, faq_id: int) -> dict | None:
     return faq
 
 
-async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None, folder_id=None, updated_by=None) -> dict | None:
+async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, answer=None, category=None, aliases=None, folder_id=None, updated_by=None, visible_roles: str | None = None) -> dict | None:
     faq = await get_faq(tenant_id, kb_id, faq_id)
     if faq is None:
         return None
@@ -967,6 +972,9 @@ async def update_faq(tenant_id: int, kb_id: int, faq_id: int, question=None, ans
     if category is not None:
         sets.append("category = :category")
         params["category"] = category
+    if visible_roles is not None:
+        sets.append("visible_roles = :visible_roles")
+        params["visible_roles"] = visible_roles
     if folder_id is not None:
         if folder_id and not await _validate_folder(tenant_id, kb_id, folder_id):
             raise ValueError("所属文件夹不存在")
@@ -1432,8 +1440,60 @@ async def _faq_exact_recall(tenant_id: int, kb_id: int, norm: str) -> dict | Non
     return None
 
 
+def _parse_roles(visible_roles: str | None) -> set[str]:
+    """逗号分隔的 role_code 解析为去空 set；空/None 返回空 set。"""
+    if not visible_roles:
+        return set()
+    return {r.strip() for r in visible_roles.split(",") if r.strip()}
+
+
+def _is_visible(user_roles: list[str] | None, is_super_admin: bool,
+                visible_roles: str | None) -> bool:
+    """判断文档/FAQ 对当前用户是否可见。
+
+    - user_roles 为 None 表示调用方未启用鉴权（如管理端），一律可见；
+    - is_super_admin 全可见；
+    - visible_roles 为空 = 未标记 = 全可见（默认策略）；
+    - 否则要求 user_roles 与 visible_roles 有交集。
+    """
+    if user_roles is None or is_super_admin:
+        return True
+    allowed = _parse_roles(visible_roles)
+    if not allowed:
+        return True
+    return bool(set(user_roles) & allowed)
+
+
+async def _load_visible_roles_map(tenant_id: int, entries: list[tuple[str, int]]) -> dict:
+    """批量反查 (source_type, source_id) 的可见角色，返回 {(source_type, source_id): visible_roles}。
+
+    doc 查 knowledge_documents，faq 查 faq_pairs；其他类型无此列，视为全可见（缺省不返回）。
+    """
+    doc_ids = [sid for st, sid in entries if st == "doc"]
+    faq_ids = [sid for st, sid in entries if st == "faq"]
+    result: dict = {}
+    if doc_ids:
+        ids = ", ".join(str(i) for i in doc_ids)
+        rows = await _execute_read(
+            f"SELECT id, visible_roles FROM knowledge_documents WHERE tenant_id = :tid AND id IN ({ids})",
+            {"tid": tenant_id},
+        )
+        for r in rows:
+            result[("doc", int(r["id"]))] = r.get("visible_roles", "")
+    if faq_ids:
+        ids = ", ".join(str(i) for i in faq_ids)
+        rows = await _execute_read(
+            f"SELECT id, visible_roles FROM faq_pairs WHERE tenant_id = :tid AND id IN ({ids})",
+            {"tid": tenant_id},
+        )
+        for r in rows:
+            result[("faq", int(r["id"]))] = r.get("visible_roles", "")
+    return result
+
+
 async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
-                 source_type: str | None = None, top_k: int = 5) -> dict:
+                 source_type: str | None = None, top_k: int = 5,
+                 roles: list[str] | None = None, is_super_admin: bool = False) -> dict:
     """统一检索：FAQ 三级精确召回 → Milvus 向量召回。全程异常兜底。"""
     if not tenant_id:
         return {"status": "error", "exact": None, "chunks": [], "message": "缺少租户上下文"}
@@ -1450,8 +1510,18 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
     if source_type in (None, "faq"):
         for kb_id in kb_ids:
             exact = await _faq_exact_recall(tenant_id, kb_id, norm)
-            if exact:
-                return {"status": "ok", "exact": exact, "chunks": []}
+            if not exact:
+                continue
+            # 角色鉴权：命中 FAQ 反查可见角色，无权则跳过该 kb 继续找下一个
+            if roles is not None:
+                faq_rows = await _execute_read(
+                    "SELECT visible_roles FROM faq_pairs WHERE tenant_id = :tid AND id = :fid LIMIT 1",
+                    {"tid": tenant_id, "fid": exact.get("faq_id")},
+                )
+                visible = faq_rows[0].get("visible_roles", "") if faq_rows else ""
+                if not _is_visible(roles, is_super_admin, visible):
+                    continue
+            return {"status": "ok", "exact": exact, "chunks": []}
 
     # 2. Milvus 向量粗召回（扩大到 top_k * 2，供 rerank 精排）
     chunks = []
@@ -1483,6 +1553,17 @@ async def search(query: str, tenant_id: int, kb_ids: list[int] | None = None,
                 "category": entity.get("category", ""),
                 "score": float(hit.get("distance", 0)),
             })
+
+        # 角色鉴权：批量反查可见角色，过滤无权 chunk（未启用鉴权 roles=None 时跳过）
+        if roles is not None and raw_chunks:
+            vr_map = await _load_visible_roles_map(
+                tenant_id,
+                [(c.get("source_type"), c.get("source_id")) for c in raw_chunks],
+            )
+            raw_chunks = [
+                c for c in raw_chunks
+                if _is_visible(roles, is_super_admin, vr_map.get((c.get("source_type"), c.get("source_id")), ""))
+            ]
 
         # 3. rerank 精排（不可用则保留 Milvus 距离排序）
         rerank_scores = await rerank(query, [c["content"] for c in raw_chunks])
