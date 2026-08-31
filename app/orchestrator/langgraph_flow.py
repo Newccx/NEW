@@ -310,22 +310,126 @@ def _compose_user_input_from_draft(draft: dict, fallback: str) -> str:
     return fallback
 
 
+def _is_in_langgraph_context() -> bool:
+    """检测当前是否在 LangGraph 图栈内（interrupt() 仅在图栈内合法）。"""
+    try:
+        from langgraph.config import get_config
+        get_config()
+        return True
+    except RuntimeError:
+        return False
+
+
 def _check_policy(action: str, state: AgentState) -> dict | None:
     """执行前统一权限判定（RBAC / 风险）
 
-    返回 None 表示放行，可继续执行；否则返回拒绝/待确认结果，节点直接返回该结果。
+    返回 None 表示放行，可继续执行；否则返回拒绝结果，节点直接返回该结果。
 
     所有能力（读 query/report/knowledge、写 create/update）执行前都必须经此判定，
     杜绝「简单路径绕过 Policy Engine」的漏洞。
+
+    Phase 3：在 LangGraph 图栈内时，命中 REQUIRE_CONFIRMATION 用 interrupt() 挂起等用户确认
+    （policy_confirm 协议）；用户确认 → 放行；用户取消 → 返回 denied dict。
+    不在图栈内（直接单元测试 / 旧调用方）→ 退回原 waiting_confirm dict 行为，保持向后兼容。
     """
     decision = evaluate_policy(action, state.get("user_info"))
     if decision == PolicyDecision.DENY:
         logger.warning(f"权限拦截: 拒绝执行 {action} (user={state.get('user_id')})")
         return {"status": "denied", "message": f"无权限执行 {action} 操作", "error_code": "PERMISSION_DENIED"}
     if decision == PolicyDecision.REQUIRE_CONFIRMATION:
-        logger.warning(f"权限拦截: {action} 需人工确认 (user={state.get('user_id')})")
-        return {"status": "waiting_confirm", "message": f"{action} 操作需要人工确认后执行", "error_code": "REQUIRE_CONFIRMATION"}
+        if not _is_in_langgraph_context():
+            # 不在图栈内：退回原 waiting_confirm dict（旧测试 / 直接调用兼容）
+            return {"status": "waiting_confirm",
+                    "message": f"{action} 操作需要人工确认后执行",
+                    "error_code": "REQUIRE_CONFIRMATION"}
+        # 在图栈内：interrupt 挂起等用户确认（policy_confirm 协议）
+        from app.services.approval_gateway import (
+            build_waiting_payload,
+            waiting_payload_to_interrupt_value,
+        )
+        payload = build_waiting_payload(
+            "policy",
+            {"action": action, "message": f"{action} 操作需要人工确认后执行"},
+            state.get("trace_id"),
+        )
+        confirmation = interrupt(waiting_payload_to_interrupt_value(payload))
+        if not confirmation:
+            logger.warning(f"用户取消: {action} 操作被拒 (user={state.get('user_id')})")
+            return {"status": "denied", "message": "用户取消操作",
+                    "error_code": "POLICY_REJECTED", "trace_id": state.get("trace_id")}
+        logger.info(f"用户确认: {action} 操作继续 (user={state.get('user_id')})")
+        return None  # resume=True 放行
     return None
+
+
+# Phase 3：写操作完成后调 approval_tool 建审批实例 → interrupt 等审批。
+# 仅对金额敏感单据开审批；其余走 fast-path 不挂起。
+_APPROVAL_REQUIRED_DOC_TYPES: dict[str, bool] = {
+    "purchase_order": True,
+    "sales_order": True,
+    "stock_out_order": True,
+    "expense_reimbursement": True,
+}
+
+
+async def _maybe_request_approval(state: AgentState, write_result: dict) -> dict:
+    """write_node 末尾：写成功后若 doc_type 命中审批配置 → 建审批实例 → interrupt 等审批。
+
+    resume="APPROVED" → approval_tool.approve；resume="REJECTED" → approval_tool.reject。
+    不命中审批配置 / 创建失败 / 不在 LangGraph 图栈 → 原样返回 write_result，不阻塞主流程。
+    """
+    if write_result.get("status") != "ok":
+        return write_result
+    doc_type = write_result.get("doc_type")
+    doc_id = write_result.get("doc_id")
+    doc_no = write_result.get("doc_no")
+    if not (doc_type and doc_id and doc_no):
+        return write_result
+    if not _APPROVAL_REQUIRED_DOC_TYPES.get(doc_type):
+        return write_result
+
+    from app.tools.approval_tool import approval_tool
+    approval_raw = await approval_tool.create_approval(
+        doc_type=doc_type, doc_id=doc_id, doc_no=doc_no,
+        applicant_id=state.get("user_id", 0),
+        tenant_id=state.get("tenant_id", 1),
+        amount=write_result.get("amount", 0),
+    )
+    if approval_raw.get("status") != "ok":
+        logger.warning(f"审批实例创建失败: {approval_raw.get('message')}")
+        return write_result
+
+    from app.services.approval_gateway import (
+        build_waiting_payload,
+        waiting_payload_to_interrupt_value,
+    )
+    payload = build_waiting_payload(
+        "approval",
+        {
+            "approval_id": approval_raw.get("approval_id") or doc_id,
+            "doc_type": doc_type,
+            "doc_no": doc_no,
+            "amount": write_result.get("amount", 0),
+            "approval_level": approval_raw.get("approval_level"),
+            "message": approval_raw.get("message"),
+        },
+        state.get("trace_id"),
+    )
+    if not _is_in_langgraph_context():
+        # 不在图栈内：原样返回 write_result（兼容直接单元测试）
+        return write_result
+    resume_value = interrupt(waiting_payload_to_interrupt_value(payload))
+    if resume_value == "APPROVED":
+        await approval_tool.approve(
+            approval_id=payload.approval_id,
+            approver_id=state.get("user_id", 0),
+        )
+    elif resume_value == "REJECTED":
+        await approval_tool.reject(
+            approval_id=payload.approval_id,
+            approver_id=state.get("user_id", 0),
+        )
+    return write_result
 
 
 # ─────────────────────────── 确定性节点 ───────────────────────────
@@ -770,6 +874,16 @@ async def business_trip_node(state: AgentState) -> dict:
         ),
         status="completed" if result.status == "ok" else "failed",
     )
+    # Phase 3：预览（waiting_confirm）时 interrupt 挂起（business_trip_confirm 协议）；
+    # 不在 LangGraph 图栈内（直接单元测试）→ 跳过 interrupt，保持旧契约。
+    if (not state.get("confirm") and result.status == "waiting_confirm"
+            and (result.data or {}).get("request_id") and _is_in_langgraph_context()):
+        from app.services.approval_gateway import (
+            build_waiting_payload,
+            waiting_payload_to_interrupt_value,
+        )
+        payload = build_waiting_payload("business_trip_preview", result.data, state.get("trace_id"))
+        interrupt(waiting_payload_to_interrupt_value(payload))
     return {"result": result.model_dump(), "agent_name": "business_trip"}
 
 
@@ -876,6 +990,16 @@ async def ota_node(state: AgentState) -> dict:
                 "missing_fields_count": len((result.data or {}).get("missing_fields") or [])},
         status="completed" if result.status in {"ok", "waiting_confirm"} else "failed",
     )
+    # Phase 3：plan 阶段返回 waiting_confirm 时 interrupt 挂起（ota_confirm 协议）。
+    # confirm 阶段不挂起；缺字段（rejected）也不挂起；不在 LangGraph 图栈内（直接单元测试）→ 跳过。
+    if (not is_confirm and result.status == "waiting_confirm"
+            and (result.data or {}).get("request_id") and _is_in_langgraph_context()):
+        from app.services.approval_gateway import (
+            build_waiting_payload,
+            waiting_payload_to_interrupt_value,
+        )
+        payload = build_waiting_payload("ota_plan", result.data, state.get("trace_id"))
+        interrupt(waiting_payload_to_interrupt_value(payload))
     return {"result": result.model_dump(), "agent_name": "ota"}
 
 
@@ -1179,7 +1303,9 @@ async def write_node(state: AgentState) -> dict:
         detail=f"执行器：WriteAgent；结果：{result.get('status', 'unknown')}。",
         status="completed" if result.get("status") == "ok" else "failed",
     )
-    return {"result": result, "agent_name": "write_agent"}
+    # Phase 3：写成功后若 doc_type 命中审批配置 → 建审批实例 → interrupt 等审批
+    final = await _maybe_request_approval(state, result)
+    return {"result": final, "agent_name": "write_agent"}
 
 
 async def conversation_node(state: AgentState) -> dict:
