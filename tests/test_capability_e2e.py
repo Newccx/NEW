@@ -26,10 +26,12 @@ from app.orchestrator.langgraph_flow import classify_intent, route_after_capabil
         (
             # 新设计：OTA 关键词兜底优先于 LLM 分类——「出差」直接路由 book_trip，
             # 即使 LLM 想分类为 create_business_trip_request 也被关键词兜底覆盖。
+            # Phase 2：book_trip 已声明 required_fields，缺字段时路由 need_input_node
+            # 走通用补参流程（与 OTA 链路一致），而非直接进 ota_node 抽取。
             "我要到北京出差",
             '{"capability":"create_business_trip_request","entities":{"destination":"北京"}}',
             "book_trip",
-            "ota_node",
+            "need_input_node",
         ),
     ],
 )

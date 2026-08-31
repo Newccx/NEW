@@ -5,6 +5,9 @@
 - 提取参数
 - 校验必填字段
 - 调用 ERP 创建单据
+
+Phase 2 通用化：单据类型 / 必填字段 / 中文 label 全部从 capability_registry 读取，
+消除 WriteAgent 私有 DOC_TYPE_FIELDS 双份维护。
 """
 
 import re
@@ -16,38 +19,22 @@ from typing import Optional
 from app.adapter.erp_adapter import erp_adapter
 from app.agent.llm_client import llm_client
 from app.memory import session_memory
-from app.policy.engine import has_permission, DOC_TYPE_ADD_PERMISSION
+from app.orchestrator.capability_registry import registry
+from app.policy.engine import has_permission
 
 logger = logging.getLogger(__name__)
 
-# 支持的单据类型和必填字段
-DOC_TYPE_FIELDS = {
-    "purchase_order": {
-        "name": "采购订单",
-        "required": ["supplier_name", "warehouse_name", "order_date"],
-        "optional": ["total_amount", "remark"],
-    },
-    "sales_order": {
-        "name": "销售订单",
-        "required": ["customer_name", "warehouse_name", "order_date"],
-        "optional": ["total_amount", "remark"],
-    },
-    "stock_in_order": {
-        "name": "入库单",
-        "required": ["warehouse_name", "in_type"],
-        "optional": ["source_no", "remark"],
-    },
-    "stock_out_order": {
-        "name": "出库单",
-        "required": ["warehouse_name", "out_type"],
-        "optional": ["source_no", "remark"],
-    },
-    "expense_reimbursement": {
-        "name": "报销单",
-        "required": ["expense_type", "amount", "expense_date"],
-        "optional": ["description", "attachment"],
-    },
-}
+
+def _doc_name(doc_type: str) -> str:
+    """单据类型 → 中文名（前端展示用）。"""
+    return {
+        "purchase_order": "采购订单",
+        "sales_order": "销售订单",
+        "stock_in_order": "入库单",
+        "stock_out_order": "出库单",
+        "expense_reimbursement": "报销单",
+    }.get(doc_type, doc_type)
+
 
 EXTRACT_PARAMS_PROMPT = """你是一个 ERP 参数提取专家。根据用户输入提取创建单据所需参数。
 
@@ -133,51 +120,51 @@ class WriteAgent:
                 if key in field_aliases:
                     params[field_aliases[key]] = value
 
-            # 2. 验证单据类型
-            if not doc_type or doc_type not in DOC_TYPE_FIELDS:
-                supported = "、".join([v["name"] for v in DOC_TYPE_FIELDS.values()])
+            # 2. 验证单据类型：从 registry 拿 definition（Phase 2 通用化）
+            definition = registry.get(doc_type)
+            if definition is None:
+                supported = "、".join(_doc_name(dt) for dt in (
+                    "purchase_order", "sales_order", "stock_in_order",
+                    "stock_out_order", "expense_reimbursement",
+                ))
                 return {
-                    "status": "clarify",
+                    "status": "error",
                     "message": f"不支持的单据类型，目前支持：{supported}",
+                    "error_code": "UNKNOWN_DOC_TYPE",
                 }
 
-            doc_config = DOC_TYPE_FIELDS[doc_type]
+            doc_name = _doc_name(doc_type)
 
-            # 2.5 权限校验：doc_type → ADD 权限码（后端 ERP 权限码驱动，非自定义角色）
-            need_code = DOC_TYPE_ADD_PERMISSION.get(doc_type)
+            # 2.5 权限校验：doc_type → ADD 权限码（从 registry.permission_code 读，单一来源）
+            need_code = definition.permission_code
             if need_code and user_permissions is not None:
                 perm_codes = user_permissions.get("perm_codes")
                 is_admin = user_permissions.get("is_super_admin", False)
                 if not has_permission(perm_codes, is_admin, need_code):
-                    logger.warning(f"权限拦截：缺少 {need_code} 权限，拒绝创建 {doc_config['name']}")
+                    logger.warning(f"权限拦截：缺少 {need_code} 权限，拒绝创建 {doc_name}")
                     return {
                         "status": "denied",
-                        "message": f"无权限创建{doc_config['name']}（缺少权限码 {need_code}）",
+                        "message": f"无权限创建{doc_name}（缺少权限码 {need_code}）",
                         "error_code": "PERMISSION_DENIED",
                     }
 
-            # 3. 校验必填字段
-            missing_fields = []
-            for field in doc_config["required"]:
-                if not params.get(field):
-                    field_names = {
-                        "supplier_name": "供应商名称",
-                        "customer_name": "客户名称",
-                        "warehouse_name": "仓库名称",
-                        "order_date": "订单日期（如：今天、明天、2026-01-01）",
-                        "in_type": "入库类型（如：采购入库、退货入库）",
-                        "out_type": "出库类型（如：销售出库、领料出库）",
-                        "expense_type": "报销类型（如：差旅费、办公费、招待费）",
-                        "amount": "报销金额",
-                        "expense_date": "费用发生日期",
-                        "description": "费用说明",
-                    }
-                    missing_fields.append(field_names.get(field, field))
+            # 3. 校验必填字段：从 registry.field_labels 读（Phase 2 通用化）
+            # 缺参返回结构化 missing_fields（list[dict]）+ status=need_input，
+            # 让 langgraph_flow.need_input_node 挂起 interrupt 等用户补参（与 OTA 链路一致）。
+            missing_fields: list[dict[str, str]] = []
+            for field in definition.required_entities:
+                if not str(params.get(field, "") or "").strip():
+                    label = definition.field_labels.get(field, field)
+                    missing_fields.append({"field": field, "label": label})
 
             if missing_fields:
                 return {
-                    "status": "clarify",
-                    "message": f"创建{doc_config['name']}需要以下信息：\n" + "\n".join([f"• {f}" for f in missing_fields]),
+                    "status": "need_input",
+                    "capability": doc_type,
+                    "doc_type": doc_type,
+                    "message": f"创建{doc_name}需要以下信息：\n"
+                               + "\n".join(f"• {mf['label']}" for mf in missing_fields),
+                    "data": {"missing_fields": missing_fields},
                 }
 
             # 4. 通过 ERP Adapter 创建单据
@@ -194,23 +181,23 @@ class WriteAgent:
                 # 5. 返回成功信息
                 doc_no = result.get("doc_no", "")
                 detail_parts = []
+                short_label_map = {
+                    "supplier_name": "供应商",
+                    "customer_name": "客户",
+                    "warehouse_name": "仓库",
+                    "order_date": "日期",
+                    "total_amount": "金额",
+                    "remark": "备注",
+                    "in_type": "入库类型",
+                    "out_type": "出库类型",
+                }
                 for k, v in params.items():
                     if v:
-                        field_names = {
-                            "supplier_name": "供应商",
-                            "customer_name": "客户",
-                            "warehouse_name": "仓库",
-                            "order_date": "日期",
-                            "total_amount": "金额",
-                            "remark": "备注",
-                            "in_type": "入库类型",
-                            "out_type": "出库类型",
-                        }
-                        detail_parts.append(f"{field_names.get(k, k)}: {v}")
+                        detail_parts.append(f"{short_label_map.get(k, k)}: {v}")
 
                 return {
                     "status": "ok",
-                    "message": f"{doc_config['name']}创建成功\n单据编号: {doc_no}\n" + "\n".join(detail_parts),
+                    "message": f"{doc_name}创建成功\n单据编号: {doc_no}\n" + "\n".join(detail_parts),
                     "doc_no": doc_no,
                     "doc_type": doc_type,
                 }

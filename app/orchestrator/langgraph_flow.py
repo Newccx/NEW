@@ -202,18 +202,25 @@ def _match_ota_keyword(user_input: str) -> str | None:
     return None
 
 
-def _ota_missing_fields(capability: str, entities: dict) -> list[dict]:
-    """根据 OTA 能力的必填字段定义，返回结构化缺失字段 [{field, label}]。
+def _missing_fields(capability: str, entities: dict) -> list[dict]:
+    """通用：从 registry 计算缺失字段，返回 [{field, label}] 结构化列表。
 
-    entities 里的字段有值（trim 非空）视为已提供，未提供的返回结构化数据，
-    供前端按 label 渲染「请补充：XX」提示。
+    Phase 2 通用化：不再依赖 _OTA_REQUIRED_FIELDS 硬编码；OTA 4 能力 + 5 个写单据 +
+    未来新增能力（只要声明 required_entities + field_labels）都走这条路径。
+    label 来自 CapabilityDefinition.field_labels；缺失时 fallback 到 field 名。
     """
-    required = _OTA_REQUIRED_FIELDS.get(capability, ())
+    definition = registry.get(capability)
+    if definition is None or not definition.field_labels:
+        return []
     return [
-        {"field": field, "label": label}
-        for field, label in required
+        {"field": field, "label": definition.field_labels.get(field, field)}
+        for field in definition.required_entities
         if not str(entities.get(field, "") or "").strip()
     ]
+
+
+# 保留旧名作 alias，向后兼容现有调用方 / 旧测试。新代码请用 _missing_fields。
+_ota_missing_fields = _missing_fields
 
 
 def _looks_like_field_fill(user_input: str) -> bool:
@@ -273,6 +280,9 @@ def _compose_user_input_from_draft(draft: dict, fallback: str) -> str:
 
     给 ota-coordinator 一次抽取到位：避免每轮都丢回「请补充 XX」循环。
     句式：「<业务关键词>：<城市>→<城市>，<出发日期> 出发，<返程日期> 返程」之类。
+
+    Phase 2 通用化：仅 OTA 能力（book_*）有特定拼句模式；其他 capability（5 个写单据 +
+    未来新增）直接返回 fallback —— 让下游 handler（如 WriteAgent）从 entities 自行抽取。
     """
     capability = draft.get("capability") or ""
     entities = draft.get("entities") or {}
@@ -307,6 +317,7 @@ def _compose_user_input_from_draft(draft: dict, fallback: str) -> str:
             parts.append(f"{entities['check_out']} 离店")
         text = "，".join(parts)
         return text or fallback
+    # 非 OTA capability（5 个写单据 + 未来新增）：返回 fallback 让下游 handler 处理。
     return fallback
 
 
@@ -623,10 +634,17 @@ async def classify_intent(state: AgentState) -> dict:
 
 
 async def need_input_node(state: AgentState) -> dict:
-    """缺参节点：OTA 能力用 interrupt() 挂起等用户补参，非 OTA 直接返回 need_input。"""
+    """缺参节点：registry 有 field_labels 的能力都走 interrupt() 挂起补参。
+
+    Phase 2 通用化：不再依赖 _OTA_REQUIRED_FIELDS 白名单。
+    - 有 field_labels 定义的能力（OTA 4 + 5 个写单据 + 未来新增）→ 走 _ota_fill_loop 挂起
+    - 无 field_labels 的能力（如 query_knowledge）→ 退回 _need_input_result 旧行为
+    """
     request = _capability_request(state)
-    # 非 OTA 缺参：保持原 need_input 兜底返回（无草稿可续，直接让用户重试）。
-    if request is None or request.capability not in _OTA_REQUIRED_FIELDS:
+    if request is None:
+        return _need_input_result(state)
+    definition = registry.get(request.capability)
+    if definition is None or not definition.field_labels:
         return _need_input_result(state)
     return await _ota_fill_loop(state, request)
 
@@ -1013,10 +1031,11 @@ async def _dispatch_validated_capability(
 ) -> CapabilityResult:
     """仅按注册表分发已校验能力；不会重新理解用户输入或创建 SQL 能力。"""
     if request.missing_fields and not _is_trip_confirmation(state, request):
-        # OTA 能力用中文标签拼提示；其他能力保留原兜底文案
-        if request.capability in _OTA_REQUIRED_FIELDS:
+        # Phase 2 通用化：registry 有 field_labels 即用中文 label 拼提示；其他能力保留兜底文案
+        definition = registry.get(request.capability)
+        if definition is not None and definition.field_labels:
             labels = "、".join(
-                item["label"] for item in _ota_missing_fields(request.capability, request.entities)
+                item["label"] for item in _missing_fields(request.capability, request.entities)
             ) or "必要业务信息"
             msg = f"请补充：{labels}"
         else:
@@ -1913,14 +1932,16 @@ def route_after_capability_permission(state: AgentState) -> str:
 
 
 def route_after_need_input(state: AgentState) -> str:
-    """need_input_node 之后：OTA 补参完成（不再缺字段）→ ota_node；否则落库返回。"""
+    """need_input_node 之后：通用能力补参完成（不再缺字段）→ ota_node；否则落库返回。
+
+    Phase 2 通用化：判定条件改为「能力有 field_labels」而非白名单匹配。
+    当前只有 handler=="ota" 的能力会进 ota_node，其他写单据走 _maybe_request_approval。
+    """
     request = _capability_request(state)
-    if (
-        request is not None
-        and request.capability in _OTA_REQUIRED_FIELDS
-        and not _ota_missing_fields(request.capability, request.entities)
-    ):
-        return "ota_node"
+    if request is not None and not _missing_fields(request.capability, request.entities):
+        definition = registry.get(request.capability)
+        if definition is not None and definition.handler == "ota":
+            return "ota_node"
     return "save_history"
 
 

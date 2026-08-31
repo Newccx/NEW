@@ -1,6 +1,7 @@
 """业务能力白名单与处理策略的唯一来源。"""
 
 from app.orchestrator.capability_schema import CapabilityDefinition
+from app.policy.engine import DOC_TYPE_ADD_PERMISSION
 
 
 class CapabilityRegistry:
@@ -58,9 +59,103 @@ registry = CapabilityRegistry((
     CapabilityDefinition(name="get_current_time", handler="time"),
     CapabilityDefinition(name="query_weather", handler="weather"),
     # ── OTA 票务能力：识别到订票/查票意图后，转发到 ota-coordinator 编排多智能体查询 ──
-    # 参数抽取由 ota-coordinator 负责，主服务只做意图识别 + 转发，故 required_entities 为空。
-    CapabilityDefinition(name="book_flight", handler="ota"),
-    CapabilityDefinition(name="book_train", handler="ota"),
-    CapabilityDefinition(name="book_hotel", handler="ota"),
-    CapabilityDefinition(name="book_trip", handler="ota"),
+    # Phase 2 通用 Slot Filling：本地声明必填字段 + 中文 label，
+    # need_input_node 据此挂起等用户补参；ota-coordinator 仍负责最终抽取。
+    CapabilityDefinition(
+        name="book_flight",
+        required_entities=("from_city", "to_city", "date"),
+        field_labels={"from_city": "出发城市", "to_city": "目的地城市", "date": "出发日期"},
+        handler="ota",
+    ),
+    CapabilityDefinition(
+        name="book_train",
+        required_entities=("from_station", "to_station", "date"),
+        field_labels={"from_station": "出发站", "to_station": "到达站", "date": "出发日期"},
+        handler="ota",
+    ),
+    CapabilityDefinition(
+        name="book_hotel",
+        required_entities=("city", "check_in", "check_out"),
+        field_labels={"city": "城市", "check_in": "入住日期", "check_out": "离店日期"},
+        handler="ota",
+    ),
+    CapabilityDefinition(
+        name="book_trip",
+        required_entities=("from_city", "to_city", "depart_date", "return_date"),
+        field_labels={
+            "from_city": "出发城市", "to_city": "目的地城市",
+            "depart_date": "出发日期", "return_date": "返程日期",
+        },
+        handler="ota",
+    ),
+    # ── ERP 写单据能力：Phase 2 从 WriteAgent.DOC_TYPE_FIELDS 迁入 registry，
+    # 消除双份维护；permission_code 与 policy/engine.py DOC_TYPE_ADD_PERMISSION 对齐。
+    CapabilityDefinition(
+        name="purchase_order",
+        required_entities=("supplier_name", "warehouse_name", "order_date"),
+        optional_entities=("total_amount", "remark"),
+        field_labels={
+            "supplier_name": "供应商名称",
+            "warehouse_name": "仓库名称",
+            "order_date": "订单日期（如：今天、明天、2026-01-01）",
+            "total_amount": "订单金额",
+            "remark": "备注",
+        },
+        write_operation=True, requires_confirmation=True,
+        handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["purchase_order"],
+    ),
+    CapabilityDefinition(
+        name="sales_order",
+        required_entities=("customer_name", "warehouse_name", "order_date"),
+        optional_entities=("total_amount", "remark"),
+        field_labels={
+            "customer_name": "客户名称",
+            "warehouse_name": "仓库名称",
+            "order_date": "订单日期（如：今天、明天、2026-01-01）",
+            "total_amount": "订单金额",
+            "remark": "备注",
+        },
+        write_operation=True, requires_confirmation=True,
+        handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["sales_order"],
+    ),
+    CapabilityDefinition(
+        name="stock_in_order",
+        required_entities=("warehouse_name", "in_type"),
+        optional_entities=("source_no", "remark"),
+        field_labels={
+            "warehouse_name": "仓库名称",
+            "in_type": "入库类型（如：采购入库、退货入库）",
+            "source_no": "源单号",
+            "remark": "备注",
+        },
+        write_operation=True, requires_confirmation=True,
+        handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["stock_in_order"],
+    ),
+    CapabilityDefinition(
+        name="stock_out_order",
+        required_entities=("warehouse_name", "out_type"),
+        optional_entities=("source_no", "remark"),
+        field_labels={
+            "warehouse_name": "仓库名称",
+            "out_type": "出库类型（如：销售出库、领料出库）",
+            "source_no": "源单号",
+            "remark": "备注",
+        },
+        write_operation=True, requires_confirmation=True,
+        handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["stock_out_order"],
+    ),
+    CapabilityDefinition(
+        name="expense_reimbursement",
+        required_entities=("expense_type", "amount", "expense_date"),
+        optional_entities=("description", "attachment"),
+        field_labels={
+            "expense_type": "报销类型（如：差旅费、办公费、招待费）",
+            "amount": "报销金额",
+            "expense_date": "费用发生日期",
+            "description": "费用说明",
+            "attachment": "附件",
+        },
+        write_operation=True, requires_confirmation=True,
+        handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["expense_reimbursement"],
+    ),
 ))

@@ -34,7 +34,7 @@ def test_registry_rejects_unregistered_capability():
 
 
 def test_registry_contains_all_first_phase_capabilities():
-    """第一期业务能力必须完整登记在唯一白名单中。"""
+    """第一期业务能力 + Phase 2 新增 5 个写单据必须完整登记在唯一白名单中。"""
     assert set(registry.names()) == {
         "chat", "describe_assistant",
         "get_my_profile", "set_preferred_name", "get_my_permissions", "get_my_orders",
@@ -43,6 +43,10 @@ def test_registry_contains_all_first_phase_capabilities():
         "query_knowledge",
         "get_current_time", "query_weather",
         "book_flight", "book_train", "book_hotel", "book_trip",
+        # Phase 2：5 个 ERP 写单据 capability 从 WriteAgent.DOC_TYPE_FIELDS 迁入 registry
+        "purchase_order", "sales_order",
+        "stock_in_order", "stock_out_order",
+        "expense_reimbursement",
     }
 
 

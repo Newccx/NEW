@@ -316,16 +316,30 @@ class TestOtaCapabilityRouting:
             definition = registry.get(name)
             assert definition is not None
             assert definition.handler == "ota"
-            assert definition.required_entities == ()
+            # Phase 2 通用 Slot Filling：OTA 4 能力也声明 required_entities + field_labels，
+            # 供 need_input_node 挂起补参时渲染「请补充：XX」中文提示。
+            assert len(definition.required_entities) >= 2
+            assert definition.field_labels
+            assert set(definition.required_entities).issubset(set(definition.field_labels.keys()))
 
     def test_route_ota_handler_to_ota_node(self):
         from app.orchestrator.langgraph_flow import route_after_capability_understanding
-        state = {"capability_request": {"capability": "book_flight", "entities": {}, "capabilities": []}}
+        # Phase 2：OTA 能力声明 required_entities，entities 必须填齐才能进入 ota_node。
+        # 缺字段时路由到 need_input_node（由 test_generic_slot_filling 覆盖）。
+        state = {"capability_request": {
+            "capability": "book_flight",
+            "entities": {"from_city": "北京", "to_city": "上海", "date": "2026-09-01"},
+            "capabilities": [],
+        }}
         assert route_after_capability_understanding(state) == "ota_node"
 
     def test_route_train_handler_to_ota_node(self):
         from app.orchestrator.langgraph_flow import route_after_capability_understanding
-        state = {"capability_request": {"capability": "book_train", "entities": {}, "capabilities": []}}
+        state = {"capability_request": {
+            "capability": "book_train",
+            "entities": {"from_station": "北京南", "to_station": "上海虹桥", "date": "2026-09-01"},
+            "capabilities": [],
+        }}
         assert route_after_capability_understanding(state) == "ota_node"
 
 

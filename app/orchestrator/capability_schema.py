@@ -14,7 +14,12 @@ class CapabilityRequest(BaseModel):
 
     @property
     def missing_fields(self) -> list[str]:
-        """按注册定义计算未提供的必填实体，不因无效输入抛出异常。"""
+        """按注册定义计算未提供的必填实体，不因无效输入抛出异常。
+
+        旧接口（Phase 2 前）：返回 list[str]（field 名字符串列表）。
+        新接口（Phase 2）：missing_fields_with_labels 返回 list[dict] 含 label。
+        旧接口保留以兼容既有调用方。
+        """
         from app.orchestrator.capability_registry import registry
 
         definition = registry.get(self.capability)
@@ -22,6 +27,25 @@ class CapabilityRequest(BaseModel):
             return []
         return [
             field for field in definition.required_entities
+            if not isinstance(self.entities.get(field), str)
+            or not self.entities[field].strip()
+        ]
+
+    @property
+    def missing_fields_with_labels(self) -> list[dict[str, str]]:
+        """按注册定义计算未提供的必填实体，返回 [{field, label}] 结构化列表。
+
+        通用 Slot Filling（Phase 2）：need_input_node / WriteAgent 据此渲染「请补充：XX」
+        中文提示。label 来自 CapabilityDefinition.field_labels；缺失时 fallback 到 field 名。
+        """
+        from app.orchestrator.capability_registry import registry
+
+        definition = registry.get(self.capability)
+        if definition is None or not definition.field_labels:
+            return []
+        return [
+            {"field": field, "label": definition.field_labels.get(field, field)}
+            for field in definition.required_entities
             if not isinstance(self.entities.get(field), str)
             or not self.entities[field].strip()
         ]
@@ -49,6 +73,8 @@ class CapabilityDefinition(BaseModel):
 
     name: str
     required_entities: tuple[str, ...] = ()
+    optional_entities: tuple[str, ...] = ()
+    field_labels: dict[str, str] = Field(default_factory=dict)
     write_operation: bool = False
     requires_confirmation: bool = False
     handler: str

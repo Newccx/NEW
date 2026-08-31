@@ -141,22 +141,25 @@ async def test_dispatch_ota_missing_uses_chinese_message():
     from app.orchestrator.capability_schema import CapabilityRequest
 
     request = CapabilityRequest(capability="book_trip", entities={})
-    # book_trip 在 registry 中 required_entities 为空（OTA 必填由 ota-coordinator 校验）
-    # 触发 missing_fields 必须非空才会进 if 分支
-    # 模拟注册表返回的必填字段不为空：临时 monkeypatch
+    # Phase 2：book_trip 在 registry 中已声明 required_entities + field_labels；
+    # 此处用 to_city 单字段触发 missing_fields 非空，验证 _dispatch_validated_capability
+    # 从 registry 读 label 而非硬编码 _OTA_REQUIRED_FIELDS。
     from app.orchestrator import capability_registry
     from app.orchestrator.capability_schema import CapabilityDefinition
 
     saved = capability_registry.registry._definitions.get("book_trip")
     capability_registry.registry._definitions["book_trip"] = CapabilityDefinition(
-        name="book_trip", required_entities=("to_city",), handler="ota",
+        name="book_trip",
+        required_entities=("to_city",),
+        field_labels={"to_city": "目的地城市"},
+        handler="ota",
     )
     try:
         result = await langgraph_flow._dispatch_validated_capability(
             {"trace_id": "t", "user_info": {}, "permission_snapshot": None}, request,
         )
-        # 应返回带中文标签的 need_input 提示
-        assert "目的地城市" in result.message or "出发城市" in result.message
+        # 应返回带中文标签的 need_input 提示（从 registry.field_labels 读）
+        assert "目的地城市" in result.message
     finally:
         # 还原
         if saved is None:
