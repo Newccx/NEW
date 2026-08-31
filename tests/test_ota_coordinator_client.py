@@ -355,11 +355,13 @@ class TestOtaNode:
 
         async def fake_handle_ota_trip(request, user_id, trace_id, confirm=False,
                                        request_id="", selected_option_ids=None,
-                                       selected_options=None, progress_callback=None):
+                                       selected_options=None, leg=None,
+                                       progress_callback=None):
             captured["capability"] = request.capability
             captured["user_input"] = request.entities.get("_user_input")
             captured["user_id"] = user_id
             captured["confirm"] = confirm
+            captured["leg"] = leg
             captured["has_progress_callback"] = progress_callback is not None
             return CapabilityResult(
                 status="waiting_confirm", capability=request.capability,

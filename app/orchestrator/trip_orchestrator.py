@@ -45,6 +45,10 @@ _CST = timezone(timedelta(hours=8))
 # ─────────────────────────── 合法状态转移表 ───────────────────────────
 # 键：当前状态；值：允许的下一状态集合（事件驱动）。
 # 不在此表内的转移一律拒绝并记录日志，防止 Saga 误跳。
+# 阶段 4：per-leg WAIT 状态机细化
+# - WAIT_USER_CONFIRM_DEPARTURE/HOTEL/RETURN 出边单一确定（状态机自描述）
+# - RESERVE_OUTBOUND/HOTEL 完成后必须先经对应 WAIT_USER_CONFIRM_* 才进下一个 RESERVE_*
+# - 旧 WAIT_USER_CONFIRM 仍存在但不出边（向后兼容已有快照/DB 行）
 _VALID_TRANSITIONS: dict[str, set[str]] = {
     "START":                {"UNDERSTAND_REQUEST"},
     "UNDERSTAND_REQUEST":   {"CHECK_REQUIRED_INFO", "PLAN_TRIP"},
@@ -53,10 +57,16 @@ _VALID_TRANSITIONS: dict[str, set[str]] = {
     "SEARCH_OUTBOUND":      {"SEARCH_HOTEL"},
     "SEARCH_HOTEL":         {"SEARCH_RETURN"},
     "SEARCH_RETURN":        {"COMPARE_OPTIONS"},
-    "COMPARE_OPTIONS":      {"WAIT_USER_CONFIRM"},
+    "COMPARE_OPTIONS":      {"WAIT_USER_CONFIRM_DEPARTURE"},  # 阶段 4：直接进 departure WAIT
+    # 旧 WAIT_USER_CONFIRM 仍保留出边（向后兼容已有快照/DB 行）
     "WAIT_USER_CONFIRM":    {"RESERVE_OUTBOUND"},
-    "RESERVE_OUTBOUND":     {"RESERVE_HOTEL", "PARTIAL_FAILURE"},
-    "RESERVE_HOTEL":        {"RESERVE_RETURN",  "PARTIAL_FAILURE"},
+    # 阶段 4：per-leg WAIT 状态出边（单一且确定）
+    "WAIT_USER_CONFIRM_DEPARTURE": {"RESERVE_OUTBOUND"},
+    "WAIT_USER_CONFIRM_HOTEL":     {"RESERVE_HOTEL"},
+    "WAIT_USER_CONFIRM_RETURN":    {"RESERVE_RETURN"},
+    # 阶段 4：预订完成后必须先经下一 leg 的 WAIT 状态
+    "RESERVE_OUTBOUND":     {"WAIT_USER_CONFIRM_HOTEL", "PARTIAL_FAILURE"},
+    "RESERVE_HOTEL":        {"WAIT_USER_CONFIRM_RETURN", "PARTIAL_FAILURE"},
     "RESERVE_RETURN":       {"CONFIRM_BOOKINGS", "PARTIAL_FAILURE"},
     "CONFIRM_BOOKINGS":     {"VERIFY_ORDERS", "PARTIAL_FAILURE"},
     "VERIFY_ORDERS":        {"COMPLETED"},
@@ -99,10 +109,12 @@ _EVENT_TO_NEXT: dict[str, str] = {
 }
 
 # 用于 leg → 下一状态的查找表。
+# 阶段 4：预订完成后必须先经下一 leg 的 WAIT 状态才能进下一个 RESERVE_*；
+# 状态机显式：RESERVE_OUTBOUND → WAIT_USER_CONFIRM_HOTEL → RESERVE_HOTEL。
 _LEG_TO_NEXT_NORMAL: dict[str, str] = {
-    "departure": "RESERVE_HOTEL",
-    "hotel":     "RESERVE_RETURN",
-    "return":    "CONFIRM_BOOKINGS",
+    "departure": "WAIT_USER_CONFIRM_HOTEL",   # 改：原 "RESERVE_HOTEL"
+    "hotel":     "WAIT_USER_CONFIRM_RETURN",  # 改：原 "RESERVE_RETURN"
+    "return":    "CONFIRM_BOOKINGS",          # 不变
 }
 
 _LEG_TO_NEXT_FROM_WAIT_USER: dict[str, str] = {
@@ -249,6 +261,19 @@ class TripOrchestrator:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("advance: mark_task_done 失败 task=%s err=%s", task_id, exc)
 
+        # 阶段 4：user_confirmed 时同步 pending_leg + selected_options
+        # 中断重连时从 ota_draft_memory 读取 pending_leg，标识精确的「选择返程」等挂起点。
+        if event_type == "user_confirmed" and leg in {"departure", "hotel", "return"}:
+            ctx.pending_leg = leg  # type: ignore[assignment]
+            option_id = event.get("option_id")
+            if option_id:
+                ctx.selected_options[str(leg)] = str(option_id)
+            try:
+                await self.repo.update_trip_context(trip_id, ctx)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("advance: pending_leg 同步失败（非致命） trip=%s leg=%s err=%s",
+                               trip_id, leg, exc)
+
         # 写库 + 审计日志。
         await self.transition_to(trip_id, next_state, note=event_type)
 
@@ -393,9 +418,20 @@ class TripOrchestrator:
 
     @staticmethod
     def _resolve_user_confirmed_next(current: str, leg: Any) -> str | None:
-        """根据当前状态 + leg 决定 user_confirmed 后下一状态。"""
+        """根据当前状态 + leg 决定 user_confirmed 后下一状态。
+
+        阶段 4：per-leg WAIT 状态下，user_confirmed 后的下一态由当前 state 唯一确定，
+        不再依赖 event.leg 字段（状态机自描述）。event.leg 仅用于校验 + 写 selected_options。
+        """
+        # 阶段 4：3 个 per-leg WAIT 状态 → 各自对应预订阶段
+        if current == "WAIT_USER_CONFIRM_DEPARTURE":
+            return "RESERVE_OUTBOUND"
+        if current == "WAIT_USER_CONFIRM_HOTEL":
+            return "RESERVE_HOTEL"
+        if current == "WAIT_USER_CONFIRM_RETURN":
+            return "RESERVE_RETURN"
+        # 兼容旧态：WAIT_USER_CONFIRM / PARTIAL_FAILURE / WAIT_USER_INPUT 仍按 leg 查表
         if current == "WAIT_USER_CONFIRM":
-            # 默认从 departure 开始；显式 leg 时跳到对应预订阶段。
             return _LEG_TO_NEXT_FROM_WAIT_USER.get(str(leg or "departure"))
         if current == "PARTIAL_FAILURE":
             # 失败后用户重新确认可以重进入预订流程（按 leg）。

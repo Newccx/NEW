@@ -122,7 +122,9 @@ class TestAdvanceNormalFlow:
             "trip-1", {"type": "step_completed", "task_id": "reserve-dep",
                        "leg": "departure"},
         )
-        assert decision.next_state == "RESERVE_HOTEL"
+        # 阶段 4：RESERVE_OUTBOUND 完成 → 必须先经 WAIT_USER_CONFIRM_HOTEL 让用户选酒店
+        # 候选项，再 RESERVE_HOTEL（per-leg WAIT 状态机）。
+        assert decision.next_state == "WAIT_USER_CONFIRM_HOTEL"
 
     @pytest.mark.asyncio
     async def test_all_done_closes_trip(

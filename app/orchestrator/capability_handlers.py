@@ -159,6 +159,7 @@ async def handle_ota_trip(
     request_id: str = "",
     selected_option_ids: list[str] | None = None,
     selected_options: dict[str, str] | None = None,
+    leg: str | None = None,  # 阶段 4：per-leg plan 时指定 leg（departure/hotel/return）
     progress_callback=None,
 ) -> CapabilityResult:
     """OTA 行程两阶段处理：plan 生成方案 → confirm 用户确认后真下单。
@@ -177,6 +178,7 @@ async def handle_ota_trip(
         request_id: 第一阶段返回的待确认 ID（confirm=True 时必传）
         selected_option_ids: 用户在前端选中的 option_id 列表（旧路径，向后兼容）
         selected_options: 用户在前端按 leg 分组选中的 option dict（新路径，per-leg）
+        leg: 阶段 4 新增——per-leg plan 时只搜该 leg；None 时按旧路径搜全部 leg
         progress_callback: 可选 SSE 进度回调；第一阶段会推送 need_confirm 事件
     """
     # 第二阶段：用户已在前端选定方案，确认下单
@@ -203,6 +205,7 @@ async def handle_ota_trip(
         try:
             await _sync_trip_after_confirm(
                 result, request, user_id, request_id, trace_id,
+                selected_options=selected_options,
             )
         except Exception as exc:  # noqa: BLE001
             import logging
@@ -231,6 +234,7 @@ async def handle_ota_trip(
         capability_id=request.capability,
         user_id=user_id,
         trace_id=trace_id,
+        leg=leg,  # 阶段 4：透传到 ota-coordinator
         progress_callback=progress_callback,
     )
     return CapabilityResult(
@@ -244,6 +248,7 @@ async def handle_ota_trip(
 async def _sync_trip_after_confirm(
     result, request: CapabilityRequest, user_id: int,
     request_id: str, trace_id: str | None,
+    selected_options: dict[str, str] | None = None,
 ) -> None:
     """在 confirm 之后同步 TripContext / TripOrder / Saga 状态。
 
@@ -252,12 +257,14 @@ async def _sync_trip_after_confirm(
     - result.data 含 ``orders`` 列表（每项含 order_id / task_id / capability /
       leg / status / provider_order_id / amount）时逐条 record_order。
     - result.status == "partial_failure" 时触发 compensate；保留已成功订单。
+    - 阶段 4：selected_options（per-leg dict）写回 TripContext.departure/hotel/return_。
     """
     from app.orchestrator.trip_orchestrator import TripOrchestrator
     from app.orchestrator.trip_context import TripOrder
     from app.services.trip_context_repository import (
         load_trip_context,
         record_order,
+        update_trip_context,
         update_workflow_state,
     )
 
@@ -299,6 +306,44 @@ async def _sync_trip_after_confirm(
     ctx = await load_trip_context(trip_id)
     if ctx is None:
         return
+
+    # 阶段 4：selected_options 写回 TripContext.departure/hotel/return_.selected_option
+    if selected_options:
+        try:
+            from app.orchestrator.trip_context import OptionRef
+            leg_status_map = {
+                "departure": ("departure", ctx.departure),
+                "hotel": ("hotel", ctx.hotel),
+                "return": ("return", ctx.return_),
+            }
+            dirty = False
+            for leg, option_id in selected_options.items():
+                if leg not in leg_status_map:
+                    continue
+                _leg_name, leg_obj = leg_status_map[leg]
+                # 解析 option_id 为 leg_name + item_type + item_id（_flight_item_to_option 格式）
+                # selected_options 只存 option_id 字符串；summary 用 order 信息兜底
+                leg_obj.selected_option = OptionRef(
+                    option_id=str(option_id), display_index=None, summary=None,
+                )
+                leg_obj.status = "CONFIRMED"
+                ctx.selected_options[leg] = str(option_id)
+                dirty = True
+            if dirty:
+                try:
+                    await update_trip_context(trip_id, ctx)
+                except Exception as exc:  # noqa: BLE001
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "_sync_trip_after_confirm: TripContext selected_options 写回失败 trip=%s err=%s",
+                        trip_id, exc,
+                    )
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger(__name__).warning(
+                "_sync_trip_after_confirm: selected_options 同步异常 trip=%s err=%s",
+                trip_id, exc,
+            )
 
     if getattr(result, "status", "") == "partial_failure":
         failed_task_id = str(data.get("failed_task_id") or "")

@@ -48,6 +48,10 @@ WORKFLOW_STATES = (
     "REPLAN_REQUIRED",
     "FAILED",
     "CANCELLED",
+    # 阶段 4：per-leg WAIT 状态机细化
+    "WAIT_USER_CONFIRM_DEPARTURE",
+    "WAIT_USER_CONFIRM_HOTEL",
+    "WAIT_USER_CONFIRM_RETURN",
 )
 
 LEG_STATES = (
@@ -66,6 +70,11 @@ WorkflowState = Literal[
     "CONFIRM_BOOKINGS", "VERIFY_ORDERS", "COMPLETED",
     "PARTIAL_FAILURE", "WAIT_USER_INPUT", "RETRYING", "REPLAN_REQUIRED",
     "FAILED", "CANCELLED",
+    # 阶段 4：per-leg WAIT 状态机细化（24 个状态）
+    # 替代旧的单态 WAIT_USER_CONFIRM；中断后可精确恢复到对应 leg 的选择点。
+    "WAIT_USER_CONFIRM_DEPARTURE",  # 等待用户选择去程
+    "WAIT_USER_CONFIRM_HOTEL",      # 等待用户选择酒店
+    "WAIT_USER_CONFIRM_RETURN",     # 等待用户选择返程
 ]
 
 LegStatus = Literal[
@@ -174,6 +183,10 @@ class TripContext(BaseModel):
     orders: list[TripOrder] = Field(default_factory=list)
     selected_options: dict[str, str] = Field(default_factory=dict)  # leg_name -> option_id
     last_presented_options: list[PresentedOption] = Field(default_factory=list)
+
+    # 阶段 4：当前等待用户选择的 leg（仅在 WAIT_USER_CONFIRM_* 状态下有意义）。
+    # 中断重连时从 ota_draft_memory 恢复，标识精确的「选择返程」等挂起点。
+    pending_leg: Literal["departure", "hotel", "return"] | None = None
 
     session_id: str | None = None   # 最近绑定的 OTA 会话（多轮草稿关联用）
     created_at: str | None = None

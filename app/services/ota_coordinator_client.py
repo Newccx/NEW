@@ -67,6 +67,7 @@ class OtaCoordinatorClient:
         user_id: int,
         session_id: str | None = None,
         trace_id: str | None = None,
+        leg: str | None = None,  # 阶段 4：per-leg plan（departure / hotel / return）
         progress_callback: callable = None,
     ) -> CapabilityResult:
         """调用 ota-coordinator 生成行程方案，返回 waiting_confirm 状态。
@@ -84,6 +85,8 @@ class OtaCoordinatorClient:
             user_id: 当前用户 ID（用于 confirm 阶段身份校验）
             session_id: 会话 ID（可选，透传 ota-coordinator）
             trace_id: 链路追踪 ID（可选，X-Trace-Id header）
+            leg: 阶段 4 新增——单 leg plan 时只搜该 leg（departure/hotel/return）；
+                 None 时按旧路径搜全部 leg（向后兼容）。
             progress_callback: 可选 SSE 进度回调；非 None 时推送 need_confirm 事件
         """
         payload = {"user_input": user_input, "user_id": user_id}
@@ -91,6 +94,8 @@ class OtaCoordinatorClient:
             payload["capability_id"] = capability_id
         if session_id:
             payload["session_id"] = session_id
+        if leg:
+            payload["leg"] = leg  # 阶段 4：透传到 /plan 端点
         headers = {"Content-Type": "application/json"}
         if trace_id:
             headers["X-Trace-Id"] = trace_id

@@ -183,15 +183,18 @@ class TestOptions:
 # ─────────────────────────── 枚举完整性 ───────────────────────────
 
 class TestEnums:
-    def test_workflow_states_includes_21(self):
-        """规格要求 21 个状态（含 PARTIAL_FAILURE 等异常态）。"""
+    def test_workflow_states_includes_24(self):
+        """规格要求 24 个状态（阶段 4 新增 3 个 per-leg WAIT 态）。"""
         assert "START" in WORKFLOW_STATES
         assert "COMPLETED" in WORKFLOW_STATES
         assert "FAILED" in WORKFLOW_STATES
         assert "WAIT_USER_CONFIRM" in WORKFLOW_STATES
+        assert "WAIT_USER_CONFIRM_DEPARTURE" in WORKFLOW_STATES
+        assert "WAIT_USER_CONFIRM_HOTEL" in WORKFLOW_STATES
+        assert "WAIT_USER_CONFIRM_RETURN" in WORKFLOW_STATES
         assert "PARTIAL_FAILURE" in WORKFLOW_STATES
         assert "CANCELLED" in WORKFLOW_STATES
-        assert len(WORKFLOW_STATES) == 21
+        assert len(WORKFLOW_STATES) == 24
 
     def test_leg_states_includes_6(self):
         assert "PENDING" in LEG_STATES

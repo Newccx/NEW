@@ -91,6 +91,9 @@ class PlanRequest(BaseModel):
     session_id: str | None = None
     user_constraints: dict[str, Any] | None = None
     capability_id: str | None = None
+    # 阶段 4：per-leg plan 模式只跑该 leg 的 read step（departure/hotel/return）；
+    # None 时按旧路径跑全部 read step（向后兼容）。
+    leg: Literal["departure", "hotel", "return"] | None = None
 
 
 class PlanStepView(BaseModel):
@@ -592,6 +595,19 @@ async def create_plan(req: PlanRequest, request: Request):
     if not plan_dict:
         raise HTTPException(status_code=502, detail="planner-agent 返回的 Task 不含 Plan")
     plan: Plan = plan_from_dict(plan_dict)
+
+    # 阶段 4：per-leg plan 模式只跑该 leg 的 read step，其他 leg 的 read step 过滤掉。
+    # write 步骤保留（mode_filter="read" 会跳过）；不修改 plan 引用以避免污染调用方。
+    if req.leg:
+        filtered_steps = [
+            s for s in plan.steps
+            if s.mode != "read" or s.leg == req.leg
+        ]
+        plan = Plan(goal=plan.goal, steps=filtered_steps)
+        logger.info(
+            "plan 阶段 per-leg 过滤: capability=%s leg=%s steps=%d→%d",
+            cap.capability_id, req.leg, len(plan_dict.get("steps") or []), len(filtered_steps),
+        )
 
     # 4. 只跑 READ 步骤（search/compare）
     result = await orchestrator.run_plan(plan, mode_filter="read")

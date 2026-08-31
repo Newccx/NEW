@@ -171,6 +171,10 @@ _TRIP_APPLICATION_SIGNALS: tuple[str, ...] = ("申请", "审批", "报批", "事
 
 
 # OTA 业务能力 → 必填字段 → 中文标签。用于把 missing_fields 转成用户可读的中文提示。
+# 阶段 4：商旅连续任务的 leg 顺序（per-leg plan 阶段按此顺序循环挂起）
+_LEG_PLAN_ORDER: tuple[str, ...] = ("departure", "hotel", "return")
+
+
 _OTA_REQUIRED_FIELDS: dict[str, tuple[tuple[str, str], ...]] = {
     "book_flight": (("from_city", "出发城市"), ("to_city", "目的地城市"), ("date", "出发日期")),
     "book_train":  (("from_station", "出发站"), ("to_station", "到达站"), ("date", "出发日期")),
@@ -916,49 +920,186 @@ async def ota_node(state: AgentState) -> dict:
       调 handle_ota_trip(confirm=True, request_id, selected_option_ids)
       → ota_coordinator_client.confirm() 真正下单
 
+    阶段 4 改造：per-leg WAIT 状态机
+    - plan 阶段：每次 invoke 处理一个 leg（departure → hotel → return）；
+      interrupt() 挂起等用户选；resume 后写回 draft.selected_options + 推 Saga user_confirmed。
+      下次 invoke 入口从 draft 读已完成 leg，找下一个 leg 继续。
+    - confirm 阶段：单次调 ota_coordinator_client.confirm(selected_options={3 leg dict})。
+
     progress_callback 在第一阶段会触发 need_confirm 事件推送。
     """
     request = _capability_request(state)
     if request is None:
         return await _unimplemented_capability_node(state, "订票请求无效，请稍后再试")
+    is_confirm = bool(state.get("confirm")) and bool(state.get("confirmation_request_id"))
+    if is_confirm:
+        return await _ota_node_per_leg_confirm(state, request)
+    return await _ota_node_per_leg_plan(state, request)
+
+
+async def _ota_node_per_leg_plan(state: AgentState, request) -> dict:
+    """阶段 4：per-leg plan 节点（每次 invoke 处理一个 leg）。
+
+    流程：
+    1. 读 draft.selected_options → 计算 next_leg（已完成 leg 在 _LEG_PLAN_ORDER 里跳过）
+    2. 调 handle_ota_trip(leg=next_leg) 搜该 leg（ota-coordinator 按 leg 过滤 read step）
+    3. waiting_confirm → interrupt() 挂起等用户选
+    4. resume 后写回 selected_options + 推 Saga user_confirmed(leg=next_leg)
+    5. 返回 pending_leg + 已完成 leg 列表；下次 invoke 继续下一个 leg
+    """
     from app.orchestrator.capability_handlers import handle_ota_trip
+    session_id = state.get("session_id", "") or ""
+    draft = (await ota_draft_memory.load_draft(session_id)) if session_id else None
+    if not isinstance(draft, dict):
+        draft = {}
+    selected_options: dict[str, str] = dict(draft.get("selected_options") or {})
+
+    completed_legs = sorted(
+        (k for k in selected_options if k in _LEG_PLAN_ORDER),
+        key=lambda leg: _LEG_PLAN_ORDER.index(leg),
+    )
+    next_leg = next(
+        (leg for leg in _LEG_PLAN_ORDER if leg not in completed_legs),
+        None,
+    )
+
+    # 全部 leg 已选 → 不再 interrupt，等用户整体确认（前端触发 confirm 阶段）
+    if next_leg is None:
+        logger.info(
+            "ota_node: per-leg plan 全部完成 session=%s 已选 leg=%s 等待整体确认",
+            session_id, completed_legs,
+        )
+        return {
+            "result": {"status": "ok", "data": {"all_legs_confirmed": True}},
+            "agent_name": "ota",
+            "all_legs_confirmed": True,
+        }
 
     # 把 user_input 注入 entities（handle_ota_trip 第一阶段需要原文）
     enriched_request = request.model_copy(deep=True)
     if not enriched_request.entities.get("_user_input"):
         enriched_request.entities["_user_input"] = state.get("user_input", "")
-
-    is_confirm = bool(state.get("confirm")) and bool(state.get("confirmation_request_id"))
     result = await handle_ota_trip(
         enriched_request,
         state.get("user_id", 0),
         state.get("trace_id"),
-        confirm=is_confirm,
-        request_id=str(state.get("confirmation_request_id") or ""),
-        selected_option_ids=state.get("selected_option_ids") or [],
-        selected_options=state.get("selected_options") or {},
+        confirm=False,
+        leg=next_leg,
         progress_callback=_progress_callback_var.get(),
     )
 
     # ota-coordinator 也可能返回缺字段（rejected + missing_fields）；
     # 主服务拿到 data.missing_fields 时保存草稿，让用户下一轮继续填空。
-    session_id = state.get("session_id", "")
-    logger.info("ota_node: stage=%s status=%s cap=%s session=%s has_missing=%s data_keys=%s",
-                "confirm" if is_confirm else "plan", result.status, request.capability,
-                session_id,
-                bool(result.data and result.data.get("missing_fields")),
-                list((result.data or {}).keys()))
+    logger.info("ota_node: per-leg plan leg=%s status=%s cap=%s session=%s",
+                next_leg, result.status, request.capability, session_id)
     if session_id and result.data and result.data.get("missing_fields"):
         await ota_draft_memory.save_draft(
             session_id, request.capability,
             result.data.get("extracted_params") or {},
             result.data["missing_fields"],
+            selected_options=selected_options,
         )
-    elif session_id and result.status == "ok":
+
+    # 阶段 4：waiting_confirm → interrupt 挂起（仅当前 leg）
+    user_choice = None
+    if (result.status == "waiting_confirm"
+            and (result.data or {}).get("request_id") and _is_in_langgraph_context()):
+        from app.services.approval_gateway import (
+            build_waiting_payload,
+            waiting_payload_to_interrupt_value,
+        )
+        payload = build_waiting_payload("ota_plan", result.data, state.get("trace_id"))
+        user_choice = interrupt(waiting_payload_to_interrupt_value(payload))
+    else:
+        # 单测 / 无 interrupt 上下文兜底：从 state.user_input 取
+        user_choice = state.get("user_input", "")
+
+    # 写回选择 + 推 Saga user_confirmed(leg)
+    if user_choice and result.data:
+        selected_options[next_leg] = str(user_choice)
+        if session_id:
+            await ota_draft_memory.save_draft(
+                session_id, request.capability,
+                result.data.get("extracted_params") or {},
+                [],
+                selected_options=selected_options,
+            )
+        trip_id = result.data.get("trip_id") or draft.get("trip_id")
+        if trip_id:
+            await _emit_trip_saga_event(
+                trip_id=str(trip_id),
+                event={
+                    "type": "user_confirmed",
+                    "task_id": f"ota_select_{next_leg}",
+                    "leg": next_leg,
+                    "option_id": str(user_choice),
+                },
+            )
+
+    await _emit_progress(
+        state,
+        node="ota_node",
+        action=f"ota-coordinator per-leg plan 完成 leg={next_leg}",
+        detail=(
+            f"执行器：OtaCoordinatorClient；阶段：per-leg plan；leg={next_leg}；"
+            f"结果：{result.status}；已选 leg={completed_legs + [next_leg]}。"
+        ),
+        input={"capability": request.capability, "leg": next_leg,
+               "user_input": state.get("user_input", "")[:120]},
+        output={"status": result.status, "pending_leg": next_leg,
+                "completed_legs": completed_legs + [next_leg],
+                "waiting_confirm": result.status == "waiting_confirm"},
+        status="completed" if result.status in {"ok", "waiting_confirm"} else "failed",
+    )
+    return {
+        "result": result.model_dump(),
+        "agent_name": "ota",
+        "pending_leg": next_leg,
+        "completed_legs": completed_legs + [next_leg],
+    }
+
+
+async def _ota_node_per_leg_confirm(state: AgentState, request) -> dict:
+    """阶段 4：confirm 阶段节点（单次调 ota_coordinator_client.confirm）。
+
+    与旧逻辑一致：从 draft.selected_options 取 per-leg dict，调 confirm() 真下单；
+    阶段 4 增量：handle_ota_trip 内部 _sync_trip_after_confirm 把 selected_options
+    写回 TripContext.departure/hotel/return_.selected_option。
+    """
+    from app.orchestrator.capability_handlers import handle_ota_trip
+    session_id = state.get("session_id", "") or ""
+    draft = (await ota_draft_memory.load_draft(session_id)) if session_id else None
+    if not isinstance(draft, dict):
+        draft = {}
+    # 优先用 state.selected_options，否则从 draft 拿
+    selected_options: dict[str, str] = dict(
+        state.get("selected_options") or draft.get("selected_options") or {},
+    )
+
+    # 把 user_input 注入 entities（handle_ota_trip 第二阶段不需要原文，但保持一致）
+    enriched_request = request.model_copy(deep=True)
+    if not enriched_request.entities.get("_user_input"):
+        enriched_request.entities["_user_input"] = state.get("user_input", "")
+
+    result = await handle_ota_trip(
+        enriched_request,
+        state.get("user_id", 0),
+        state.get("trace_id"),
+        confirm=True,
+        request_id=str(state.get("confirmation_request_id") or ""),
+        selected_option_ids=state.get("selected_option_ids") or [],
+        selected_options=selected_options,
+        progress_callback=_progress_callback_var.get(),
+    )
+
+    logger.info("ota_node: confirm stage status=%s cap=%s session=%s orders=%d",
+                result.status, request.capability, session_id,
+                len((result.data or {}).get("orders") or []))
+    if session_id and result.status == "ok":
         # 真正完成：清草稿，避免下个 OTA 需求误读旧草稿
         await ota_draft_memory.clear_draft(session_id)
-    # 阶段 4：Saga 推进（OTA confirm 成功或失败时推事件，plan 阶段不推）。
-    if is_confirm and result.data:
+    # 阶段 4：Saga 推进（OTA confirm 成功或失败时推事件）。
+    if result.data:
         trip_id = result.data.get("trip_id") or str(state.get("confirmation_request_id") or "")
         if trip_id:
             if result.status == "ok":
@@ -974,7 +1115,7 @@ async def ota_node(state: AgentState) -> dict:
                     event={"type": "step_failed", "task_id": failed_task_id,
                            "leg": result.data.get("leg"), "error": result.data.get("error")},
                 )
-    # 输出 items 摘要给前端 trace（不超过前 3 条的关键字段，避免 SSE 体积过大）
+    # 输出 items 摘要给前端 trace
     items_preview: list[dict] = []
     if result.data and result.data.get("step_results"):
         for sr in result.data["step_results"]:
@@ -988,36 +1129,23 @@ async def ota_node(state: AgentState) -> dict:
                 ) if k in it}
                 if preview:
                     items_preview.append(preview)
-    stage_label = "确认下单" if is_confirm else "生成方案"
     await _emit_progress(
         state,
         node="ota_node",
-        action=f"ota-coordinator {stage_label}完成",
+        action="ota-coordinator 确认下单完成",
         detail=(
             f"执行器：OtaCoordinatorClient → ota-coordinator 容器；"
-            f"阶段：{stage_label}；能力：{request.capability}；结果：{result.status}；"
-            f"items 前 3 条已透传到前端。"
+            f"阶段：确认下单；能力：{request.capability}；结果：{result.status}；"
+            f"已选 leg={list(selected_options.keys())}。"
         ),
-        input={"capability": request.capability, "user_input": state.get("user_input", "")[:120],
-               "is_confirm": is_confirm,
-               "selected_option_ids": state.get("selected_option_ids") or [],
-               "selected_options": state.get("selected_options") or {}},
+        input={"capability": request.capability,
+               "user_input": state.get("user_input", "")[:120],
+               "selected_options": selected_options},
         output={"status": result.status, "items_preview": items_preview,
                 "has_plan": bool(result.data and result.data.get("plan")),
-                "waiting_confirm": result.status == "waiting_confirm",
-                "missing_fields_count": len((result.data or {}).get("missing_fields") or [])},
-        status="completed" if result.status in {"ok", "waiting_confirm"} else "failed",
+                "order_count": len((result.data or {}).get("orders") or [])},
+        status="completed" if result.status in {"ok"} else "failed",
     )
-    # Phase 3：plan 阶段返回 waiting_confirm 时 interrupt 挂起（ota_confirm 协议）。
-    # confirm 阶段不挂起；缺字段（rejected）也不挂起；不在 LangGraph 图栈内（直接单元测试）→ 跳过。
-    if (not is_confirm and result.status == "waiting_confirm"
-            and (result.data or {}).get("request_id") and _is_in_langgraph_context()):
-        from app.services.approval_gateway import (
-            build_waiting_payload,
-            waiting_payload_to_interrupt_value,
-        )
-        payload = build_waiting_payload("ota_plan", result.data, state.get("trace_id"))
-        interrupt(waiting_payload_to_interrupt_value(payload))
     return {"result": result.model_dump(), "agent_name": "ota"}
 
 
