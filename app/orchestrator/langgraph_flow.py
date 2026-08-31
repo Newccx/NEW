@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import TypedDict, Any
 
 from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import MemorySaver
 
 from app.security.prompt_guard import prompt_guard
 from app.security.circuit_breaker import circuit_breaker_manager
@@ -75,7 +76,8 @@ class AgentState(TypedDict, total=False):
     permission_snapshot: Any # 能力执行时读取的实时权限快照
     confirm: bool            # 二次确认标记
     confirmation_request_id: str # 待确认差旅预览请求 ID
-    selected_option_ids: list[str] # 用户选中的 OTA option_id 列表（confirm 时透传）
+    selected_option_ids: list[str] # 用户选中的 OTA option_id 列表（confirm 时透传，旧路径）
+    selected_options: dict[str, str] # 用户按 leg 分组选中的 option dict（confirm 时透传，新路径）
     requires_planning: bool  # 是否走多任务规划路径
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
@@ -410,7 +412,8 @@ async def classify_intent(state: AgentState) -> dict:
                 ),
                 input={"confirmation_request_id": state.get("confirmation_request_id"),
                        "explicit_capability": explicit_capability,
-                       "selected_option_ids": state.get("selected_option_ids") or []},
+                       "selected_option_ids": state.get("selected_option_ids") or [],
+                       "selected_options": state.get("selected_options") or {}},
                 output={"capability": explicit_capability, "route": "ota_node"},
             )
             return {"intent": "capability", "capability_request": request.model_dump()}
@@ -732,6 +735,7 @@ async def ota_node(state: AgentState) -> dict:
         confirm=is_confirm,
         request_id=str(state.get("confirmation_request_id") or ""),
         selected_option_ids=state.get("selected_option_ids") or [],
+        selected_options=state.get("selected_options") or {},
         progress_callback=state.get("progress_callback"),
     )
 
@@ -795,7 +799,8 @@ async def ota_node(state: AgentState) -> dict:
         ),
         input={"capability": request.capability, "user_input": state.get("user_input", "")[:120],
                "is_confirm": is_confirm,
-               "selected_option_ids": state.get("selected_option_ids") or []},
+               "selected_option_ids": state.get("selected_option_ids") or [],
+               "selected_options": state.get("selected_options") or {}},
         output={"status": result.status, "items_preview": items_preview,
                 "has_plan": bool(result.data and result.data.get("plan")),
                 "waiting_confirm": result.status == "waiting_confirm",
@@ -1724,8 +1729,11 @@ def should_skip_after_security(state: AgentState) -> str:
 
 # ─────────────────────────── 图构建 ───────────────────────────
 
-def build_graph():
-    """构建 LangGraph 图"""
+def build_graph(checkpointer=None):
+    """构建 LangGraph 图
+
+    checkpointer 缺省用 MemorySaver（进程内存）；生产可传入 AsyncPostgresSaver 等持久化实现。
+    """
     g = StateGraph(AgentState)
 
     # 节点注册（包一层进度事件，节点自身逻辑不变）
@@ -1827,7 +1835,7 @@ def build_graph():
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)
 
-    return g.compile()
+    return g.compile(checkpointer=checkpointer or MemorySaver())
 
 
 # 编译后的图（惰性初始化）
@@ -1838,5 +1846,5 @@ def get_graph():
     """获取编译后的图（单例）"""
     global _compiled_graph
     if _compiled_graph is None:
-        _compiled_graph = build_graph()
+        _compiled_graph = build_graph(checkpointer=MemorySaver())
     return _compiled_graph
