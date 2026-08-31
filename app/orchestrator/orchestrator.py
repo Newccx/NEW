@@ -18,8 +18,10 @@ from enum import Enum
 
 from pydantic import BaseModel
 
+from langgraph.types import Command
+
 from app.security.tracing import generate_trace_id, set_trace_id
-from app.orchestrator.langgraph_flow import get_graph
+from app.orchestrator.langgraph_flow import get_graph, set_callbacks
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +65,14 @@ class Orchestrator:
     def __init__(self):
         self.graph = get_graph()
 
+    async def _has_pending_interrupt(self, config: dict) -> bool:
+        """判断该 session（thread_id）是否有未完成的 interrupt（图挂起在补参节点）。"""
+        try:
+            snapshot = await self.graph.aget_state(config)
+        except Exception:
+            return False
+        return any(getattr(task, "interrupts", ()) for task in snapshot.tasks)
+
     async def process(
         self,
         user_input: str,
@@ -78,6 +88,7 @@ class Orchestrator:
         confirmation_request_id: str = "",
         capability: str | None = None,
         selected_option_ids: list[str] | None = None,
+        selected_options: dict[str, str] | None = None,
     ) -> dict:
         """处理用户请求（基于 LangGraph 图执行）
 
@@ -93,7 +104,8 @@ class Orchestrator:
             confirm: 第二阶段确认标记（OTA 行程二次确认时为 True）
             confirmation_request_id: 待确认请求 ID
             capability: 强制指定业务能力（透传到 capability_request.capability）
-            selected_option_ids: 用户选中的 OTA option_id 列表（confirm 阶段透传）
+            selected_option_ids: 用户选中的 OTA option_id 列表（confirm 阶段透传，旧路径）
+            selected_options: 用户按 leg 分组选中的 option dict（confirm 阶段透传，新路径）
 
         Returns:
             dict: 执行结果
@@ -119,15 +131,29 @@ class Orchestrator:
             "context": context,
             "user_permissions": user_permissions or {},
             "user_info": user_info or {},
-            "progress_callback": progress_callback,
-            "stream_callback": stream_callback,
             "confirm": confirm,
             "confirmation_request_id": confirmation_request_id,
             "selected_option_ids": selected_option_ids or [],
+            "selected_options": selected_options or {},
         }
 
         try:
-            final_state = await self.graph.ainvoke(state)
+            # 回调经 ContextVar 传递（state 需可序列化以支持 checkpointer）
+            set_callbacks(progress_callback, stream_callback)
+            config = {"configurable": {"thread_id": session_id}}
+            invoke_input = state
+            # 同 session 有未完成的 interrupt → 用 Command(resume) 原地继续填空，不重跑整图
+            if await self._has_pending_interrupt(config):
+                invoke_input = Command(resume=user_input)
+            final_state = await self.graph.ainvoke(invoke_input, config=config)
+
+            # 图挂起（interrupt）→ 把挂起值透出为 need_input 结果（前端契约不变）
+            interrupts = final_state.get("__interrupt__")
+            if interrupts:
+                result = dict(interrupts[0].value)
+                result.setdefault("trace_id", trace_id)
+                return result
+
             result = final_state.get("result") or {
                 "status": "error",
                 "message": "编排执行未返回结果",

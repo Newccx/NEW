@@ -86,21 +86,34 @@ class TestOtaMissingFields:
 # ─────────────────────────── need_input_node 中文标签 ───────────────────────────
 
 @pytest.mark.asyncio
-async def test_need_input_node_ota_uses_chinese_labels():
-    """need_input_node 对 OTA 能力返回中文 message + 结构化 missing_fields。"""
+async def test_need_input_node_ota_interrupts_with_chinese_labels(monkeypatch):
+    """need_input_node 对 OTA 能力挂起（interrupt），payload 含中文 message + 结构化 missing_fields。"""
+    captured = []
+
+    class _Interrupted(Exception):
+        pass
+
+    def fake_interrupt(payload):
+        captured.append(payload)
+        raise _Interrupted()
+
+    monkeypatch.setattr(langgraph_flow, "interrupt", fake_interrupt)
+
     state = {
         "user_input": "北京出差规划行程",
         "capability_request": {"capability": "book_trip", "entities": {}},
         "trace_id": "t-1",
         "session_id": "s-1",
     }
-    result_dict = await langgraph_flow.need_input_node(state)
-    result = result_dict["result"]
-    assert result["status"] == "need_input"
-    assert "出发城市" in result["message"]
-    assert "目的地城市" in result["message"]
+    with pytest.raises(_Interrupted):
+        await langgraph_flow.need_input_node(state)
+
+    payload = captured[0]
+    assert payload["status"] == "need_input"
+    assert "出发城市" in payload["message"]
+    assert "目的地城市" in payload["message"]
     # 结构化 missing_fields：前端可直接列表渲染
-    labels = [item["label"] for item in result["data"]["missing_fields"]]
+    labels = [item["label"] for item in payload["data"]["missing_fields"]]
     assert "出发城市" in labels
     assert "目的地城市" in labels
 

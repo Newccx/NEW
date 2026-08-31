@@ -11,6 +11,7 @@
 自然语言理解与生成。
 """
 
+import contextvars
 import json
 import logging
 import re
@@ -19,6 +20,7 @@ from typing import TypedDict, Any
 
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import interrupt
 
 from app.security.prompt_guard import prompt_guard
 from app.security.circuit_breaker import circuit_breaker_manager
@@ -43,7 +45,7 @@ from app.agents.report_agent import ReportAgent
 from app.tasks.planner import parse_plan_input, split_today, split_month, split_year
 from app.tasks.service import get_workday_sets, create_task
 from app.policy.engine import evaluate_policy, PolicyDecision
-from app.services.permission_snapshot_service import permission_snapshot_service
+from app.services.permission_snapshot_service import permission_snapshot_service, PermissionSnapshot
 from app.orchestrator.trip_orchestrator import TripOrchestrator
 from app.services.trip_context_repository import (
     load_trip_context,
@@ -54,6 +56,49 @@ from app.services.trip_context_repository import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 进度/流式回调通过 ContextVar 传递（而非塞进 state）。
+# 原因：加入 checkpointer 后，state 需可序列化；回调是函数，无法序列化。
+# 编排器（orchestrator.process）在 ainvoke 前设置，节点内部读取。
+_progress_callback_var: contextvars.ContextVar = contextvars.ContextVar(
+    "progress_callback", default=None
+)
+_stream_callback_var: contextvars.ContextVar = contextvars.ContextVar(
+    "stream_callback", default=None
+)
+
+
+def set_callbacks(progress_callback=None, stream_callback=None) -> None:
+    """设置本轮编排使用的回调（供节点通过 ContextVar 读取）。"""
+    _progress_callback_var.set(progress_callback)
+    _stream_callback_var.set(stream_callback)
+
+
+def _snapshot_to_dict(snapshot) -> dict:
+    """把权限快照转成可序列化 dict（checkpointer 要求 state 可 JSON 序列化）。
+
+    显式按字段提取而非 dataclasses.asdict，兼容测试里用 SimpleNamespace 构造的假快照。
+    """
+    return {
+        "user_id": snapshot.user_id,
+        "username": snapshot.username,
+        "real_name": snapshot.real_name,
+        "is_super_admin": snapshot.is_super_admin,
+        "roles": snapshot.roles,
+        "permission_codes": snapshot.permission_codes,
+        "warehouse_ids": snapshot.warehouse_ids,
+        "region_ids": snapshot.region_ids,
+        "customer_ids": snapshot.customer_ids,
+        "product_ids": snapshot.product_ids,
+    }
+
+
+def _snapshot_from_state(state: dict):
+    """从 state 取回权限快照；dict 形态重建为 PermissionSnapshot，非 dict 原样返回。"""
+    raw = state.get("permission_snapshot")
+    if raw is None or not isinstance(raw, dict):
+        return raw
+    return PermissionSnapshot(**raw)
 
 
 class AgentState(TypedDict, total=False):
@@ -81,8 +126,6 @@ class AgentState(TypedDict, total=False):
     requires_planning: bool  # 是否走多任务规划路径
     plan: dict               # Plan IR（任务计划）
     plan_results: list[dict] # 各子任务执行结果
-    progress_callback: Any  # 进度回调（可选，流式输出）
-    stream_callback: Any    # 用户可见回答 token 回调（可选）
 
 
 async def _emit_progress(
@@ -91,7 +134,7 @@ async def _emit_progress(
     duration_ms: int | None = None, error: dict | None = None,
 ) -> None:
     """发送真实执行链路事件（如果配置了进度回调）。"""
-    callback = state.get("progress_callback")
+    callback = _progress_callback_var.get()
     if callback is None:
         return
     try:
@@ -476,54 +519,80 @@ async def classify_intent(state: AgentState) -> dict:
 
 
 async def need_input_node(state: AgentState) -> dict:
-    """返回结构化补参结果，避免异常能力请求进入通用查询链路。"""
+    """缺参节点：OTA 能力用 interrupt() 挂起等用户补参，非 OTA 直接返回 need_input。"""
+    request = _capability_request(state)
+    # 非 OTA 缺参：保持原 need_input 兜底返回（无草稿可续，直接让用户重试）。
+    if request is None or request.capability not in _OTA_REQUIRED_FIELDS:
+        return _need_input_result(state)
+    return await _ota_fill_loop(state, request)
+
+
+def _need_input_result(state: AgentState) -> dict:
+    """非 OTA 缺参的结构化 need_input 结果（旧行为）。"""
     request = state.get("capability_request") or {}
     capability = request.get("capability", "need_input")
-    entities = request.get("entities") or {}
-    # OTA 能力优先用本服务的中文标签表（结构化 [{field, label}]），
-    # 让前端直接列表渲染 + 中文提示；其他能力保留旧的 missing_fields 字段名列表。
-    missing_fields_struct: list[dict] = []
-    if capability in _OTA_REQUIRED_FIELDS:
-        missing_fields_struct = _ota_missing_fields(capability, entities)
-        labels = "、".join(item["label"] for item in missing_fields_struct) or "必要业务信息"
-        message = f"请补充：{labels}"
-        data = {"missing_fields": missing_fields_struct}
-    else:
-        missing_fields = request.get("missing_fields", [])
-        message = "请补充必要的业务信息后再试"
-        data = {"missing_fields": missing_fields}
-
+    missing_fields = request.get("missing_fields", [])
     result = CapabilityResult(
         status="need_input",
         capability=capability,
-        message=message,
-        data=data,
+        message="请补充必要的业务信息后再试",
+        data={"missing_fields": missing_fields},
         trace_id=state.get("trace_id"),
     )
-    # OTA 能力的 need_input：保存草稿，让用户下一轮短输入能继续填空，
-    # 避免「请补充：出发城市」→「深圳」→「请补充：目的地城市」这种丢上下文循环。
-    session_id = state.get("session_id", "")
-    logger.info("need_input_node: cap=%s session=%s missing=%d (in_ota=%s)",
-                capability, session_id, len(missing_fields_struct),
-                capability in _OTA_REQUIRED_FIELDS)
-    draft_saved = False
-    if session_id and capability in _OTA_REQUIRED_FIELDS and missing_fields_struct:
-        await ota_draft_memory.save_draft(
-            session_id, capability, entities, missing_fields_struct,
-        )
-        draft_saved = True
-    await _emit_progress(
-        state, node="need_input_node", action="等待用户补充信息",
-        detail=f"能力：{capability}；缺少字段：{'、'.join(item['label'] if isinstance(item, dict) else item for item in data['missing_fields']) or '未识别到可执行能力'}。",
-        input={"capability": capability, "current_entities": entities,
-               "user_input": state.get("user_input", "")},
-        output={"message": message,
-                "missing_fields": data["missing_fields"],
-                "draft_saved": draft_saved,
-                "next_step": "用户回复短文本会按 missing_fields 顺序填空"},
-        status="failed",
-    )
     return {"result": result.model_dump(), "agent_name": "capability_router"}
+
+
+async def _ota_fill_loop(state: AgentState, request: CapabilityRequest) -> dict:
+    """OTA 多轮补参：缺字段则 interrupt() 挂起，补全后合成完整请求交给 ota_node。
+
+    用 interrupt/resume 替代「返回 need_input + 下一轮重跑整图」：
+    resume 时在节点内原地继续填空，不再重跑 classify_intent / security_check / capability_permission。
+    """
+    capability = request.capability
+    entities = dict(request.entities)
+    session_id = state.get("session_id", "")
+
+    while True:
+        missing = _ota_missing_fields(capability, entities)
+        if not missing:
+            # 字段已补齐：合成完整 user_input 交 ota_node 一次抽取到位
+            composed = _compose_user_input_from_draft(
+                {"capability": capability, "entities": entities},
+                state.get("user_input", ""),
+            )
+            if session_id:
+                await ota_draft_memory.clear_draft(session_id)
+            full_request = CapabilityRequest(capability=capability, entities=entities)
+            await _emit_progress(
+                state, node="need_input_node", action="OTA 参数补齐完成",
+                detail=f"能力 {capability} 必填字段已补齐：{list(entities.keys())}。",
+                output={"entities": entities, "composed_user_input": composed},
+            )
+            return {
+                "intent": "capability",
+                "capability_request": full_request.model_dump(),
+                "user_input": composed,
+            }
+
+        labels = "、".join(item["label"] for item in missing) or "必要业务信息"
+        result = CapabilityResult(
+            status="need_input",
+            capability=capability,
+            message=f"请补充：{labels}",
+            data={"missing_fields": missing},
+            trace_id=state.get("trace_id"),
+        )
+        if session_id:
+            await ota_draft_memory.save_draft(session_id, capability, entities, missing)
+        await _emit_progress(
+            state, node="need_input_node", action="等待用户补充信息",
+            detail=f"能力：{capability}；缺少字段：{labels}。",
+            output={"missing_fields": missing, "current_entities": entities},
+            status="failed",
+        )
+        # 挂起：等用户补参；resume 后返回本轮补充的文本，填入第一个缺失字段。
+        fill = interrupt(result.model_dump())
+        entities[missing[0]["field"]] = str(fill).strip() if fill else ""
 
 
 def _capability_request(state: AgentState) -> CapabilityRequest | None:
@@ -590,7 +659,7 @@ async def capability_permission_node(state: AgentState) -> dict:
         "user_info": {"user_id": snapshot.user_id, "username": snapshot.username,
             "real_name": snapshot.real_name, "is_super_admin": snapshot.is_super_admin,
             "roles": snapshot.roles},
-        "permission_snapshot": snapshot}
+        "permission_snapshot": _snapshot_to_dict(snapshot)}
 
 
 async def _unimplemented_capability_node(state: AgentState, message: str) -> dict:
@@ -614,7 +683,7 @@ def _unimplemented_capability_result(
 async def order_workflow_node(state: AgentState) -> dict:
     """执行订单审批流程专用查询。"""
     request = _capability_request(state)
-    snapshot = state.get("permission_snapshot")
+    snapshot = _snapshot_from_state(state)
     if request is None or snapshot is None:
         return await _unimplemented_capability_node(state, "订单审批流程权限信息不完整，请稍后再试")
     from app.orchestrator.capability_handlers import handle_order_workflow
@@ -629,7 +698,7 @@ async def order_workflow_node(state: AgentState) -> dict:
 
 async def my_orders_node(state: AgentState) -> dict:
     """执行当前用户可访问订单的专用查询。"""
-    snapshot = state.get("permission_snapshot")
+    snapshot = _snapshot_from_state(state)
     if snapshot is None:
         return await _unimplemented_capability_node(state, "订单查询权限信息不完整，请稍后再试")
     from app.services.my_orders_service import my_orders_service
@@ -736,7 +805,7 @@ async def ota_node(state: AgentState) -> dict:
         request_id=str(state.get("confirmation_request_id") or ""),
         selected_option_ids=state.get("selected_option_ids") or [],
         selected_options=state.get("selected_options") or {},
-        progress_callback=state.get("progress_callback"),
+        progress_callback=_progress_callback_var.get(),
     )
 
     # ota-coordinator 也可能返回缺字段（rejected + missing_fields）；
@@ -835,13 +904,13 @@ async def _dispatch_validated_capability(
         return _unimplemented_capability_result(request, state.get("trace_id"), "该业务能力未登记，请补充需求后再试")
 
     if definition.handler == "order_workflow":
-        snapshot = state.get("permission_snapshot")
+        snapshot = _snapshot_from_state(state)
         if snapshot is None:
             return _unimplemented_capability_result(request, state.get("trace_id"), "订单审批流程权限信息不完整，请稍后再试")
         from app.orchestrator.capability_handlers import handle_order_workflow
         return await handle_order_workflow(request, snapshot, state.get("trace_id"))
     if definition.handler == "my_orders":
-        snapshot = state.get("permission_snapshot")
+        snapshot = _snapshot_from_state(state)
         if snapshot is None:
             return _unimplemented_capability_result(request, state.get("trace_id"), "订单查询权限信息不完整，请稍后再试")
         from app.services.my_orders_service import my_orders_service
@@ -1004,8 +1073,8 @@ async def data_node(state: AgentState) -> dict:
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
         state.get("user_permissions"),
     )
-    if state.get("stream_callback") is not None:
-        agent_args += (state["stream_callback"],)
+    if _stream_callback_var.get() is not None:
+        agent_args += (_stream_callback_var.get(),)
     result = await agent.execute(*agent_args)
     data_rows = result.get("data") if isinstance(result.get("data"), list) else []
     await _emit_progress(
@@ -1053,8 +1122,8 @@ async def knowledge_node(state: AgentState) -> dict:
         state["user_input"], state.get("messages") or [], state.get("context") or {},
         state["session_id"], state.get("user_id", 0), state.get("tenant_id", 1),
     )
-    if state.get("stream_callback") is not None:
-        agent_args += (state["stream_callback"],)
+    if _stream_callback_var.get() is not None:
+        agent_args += (_stream_callback_var.get(),)
     result = await agent.execute(*agent_args)
     await _emit_progress(
         state, node="knowledge_node", action="知识库处理完成",
@@ -1179,7 +1248,7 @@ async def conversation_node(state: AgentState) -> dict:
 - 如果是闲聊/问候，友好自然地回应
 - 简洁回答，不要过度展开
 - 如果用户想查询数据但本节点无法处理，建议具体查询方式"""
-    response = await chat_with_stream(prompt, state.get("stream_callback"))
+    response = await chat_with_stream(prompt, _stream_callback_var.get())
     await _emit_progress(
         state, node="conversation_node", action="对话回复生成完成",
         detail=(
@@ -1219,7 +1288,7 @@ async def profile_node(state: AgentState) -> dict:
 
 只输出 JSON，不要代码块：
 {{"action":"identity|permissions|set_preferred_name","preferred_name":"","reply":"给用户的自然语言回复"}}"""
-    raw = await chat_with_stream(prompt, state.get("stream_callback"))
+    raw = await chat_with_stream(prompt, _stream_callback_var.get())
     try:
         payload = json.loads(raw)
     except (TypeError, json.JSONDecodeError):
@@ -1640,7 +1709,7 @@ async def aggregate_node(state: AgentState) -> dict:
     from app.orchestrator.aggregator import aggregator
     plan_results = state.get("plan_results") or []
     message = await aggregator.aggregate(
-        state["user_input"], plan_results, state.get("stream_callback")
+        state["user_input"], plan_results, _stream_callback_var.get()
     )
     return {
         "result": {"status": "ok", "data": None, "sql": None, "message": message},
@@ -1708,9 +1777,25 @@ def route_after_capability_permission(state: AgentState) -> str:
     """权限快照失败也必须通过 SSE 结果事件返回。"""
     if state.get("error") == "capability_permission_failed":
         return "save_history"
+    # OTA 补字段轮：classify_intent 判定为「填空」时置 intent="need_input"，
+    # 直接进 need_input_node 挂起等补参，不再进入 ota_node 反复调远程抽取。
+    if state.get("intent") == "need_input":
+        return "need_input_node"
     if _capability_request(state) is None:
         return "query_understanding"
     return route_after_capability_understanding(state)
+
+
+def route_after_need_input(state: AgentState) -> str:
+    """need_input_node 之后：OTA 补参完成（不再缺字段）→ ota_node；否则落库返回。"""
+    request = _capability_request(state)
+    if (
+        request is not None
+        and request.capability in _OTA_REQUIRED_FIELDS
+        and not _ota_missing_fields(request.capability, request.entities)
+    ):
+        return "ota_node"
+    return "save_history"
 
 
 def route_after_validate(state: AgentState) -> str:
@@ -1830,12 +1915,18 @@ def build_graph(checkpointer=None):
     g.add_edge("aggregate", "save_history")
 
     # 执行节点 → 保存历史 → 记忆抽取 → 结束
-    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "need_input_node", "order_workflow_node", "my_orders_node", "business_trip_node", "ota_node", "unavailable_capability_node", "plan_capabilities"):
+    for node in ("data_node", "knowledge_node", "report_node", "write_node", "conversation_node", "profile_node", "profile_capability_node", "time_node", "weather_node", "task_plan_node", "task_create_node", "order_workflow_node", "my_orders_node", "business_trip_node", "ota_node", "unavailable_capability_node", "plan_capabilities"):
         g.add_edge(node, "save_history")
+    # need_input_node：OTA 补参完成 → ota_node；否则落库返回（不能进固定 save_history 边）
+    g.add_conditional_edges(
+        "need_input_node",
+        route_after_need_input,
+        {"ota_node": "ota_node", "save_history": "save_history"},
+    )
     g.add_edge("save_history", "memory_extract")
     g.add_edge("memory_extract", END)
 
-    return g.compile(checkpointer=checkpointer or MemorySaver())
+    return g.compile(checkpointer=checkpointer)
 
 
 # 编译后的图（惰性初始化）
@@ -1843,7 +1934,11 @@ _compiled_graph = None
 
 
 def get_graph():
-    """获取编译后的图（单例）"""
+    """获取编译后的图（单例）。
+
+    带 MemorySaver checkpointer，使 need_input_node 的 interrupt/resume 可用。
+    生产可替换为持久化实现（AsyncPostgresSaver 等）。
+    """
     global _compiled_graph
     if _compiled_graph is None:
         _compiled_graph = build_graph(checkpointer=MemorySaver())

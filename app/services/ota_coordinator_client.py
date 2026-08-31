@@ -273,6 +273,7 @@ class OtaCoordinatorClient:
         user_id: int,
         trace_id: str | None = None,
         selected_option_ids: list[str] | None = None,
+        selected_options: dict[str, str] | None = None,
         progress_callback: callable = None,
     ) -> CapabilityResult:
         """用户确认行程方案后，调用 ota-coordinator 真正下单/出票。
@@ -280,14 +281,15 @@ class OtaCoordinatorClient:
         流程：
         1. 校验 request_id 存在 + 归属 user_id + 未过 TTL（过期/跨用户 → denied）
         2. 从 _pending_plans pop 出缓存的 plan_payload
-        3. POST {base_url}/api/v1/confirm，body 含 request_id + selected_option_ids + plan/legs
+        3. POST {base_url}/api/v1/confirm，body 含 request_id + selected_options + plan/legs
         4. 把响应结果转成 CapabilityResult 透传
 
         Args:
             request_id: plan() 返回的待确认 ID
             user_id: 当前用户 ID（与 plan() 必须一致）
             trace_id: 链路追踪 ID（X-Trace-Id header）
-            selected_option_ids: 用户在前端选中的 option_id 列表（空时按默认方案）
+            selected_option_ids: 用户在前端选中的 option_id 列表（旧路径，向后兼容）
+            selected_options: 用户按 leg 分组选中的 option dict（新路径，per-leg）
             progress_callback: 可选 SSE 进度回调
         """
         # 顺手清理过期项，确保校验时 TTL 判断是最新
@@ -321,6 +323,9 @@ class OtaCoordinatorClient:
             "options": plan_payload.get("options") or [],
             "selected_option_ids": selected_option_ids or [],
         }
+        # 新路径：per-leg dict（与 selected_option_ids 同时存在时，ota-coordinator 优先用 selected_options）
+        if selected_options:
+            payload["selected_options"] = dict(selected_options)
         if plan_payload.get("leg_summaries"):
             payload["leg_summaries"] = plan_payload["leg_summaries"]
         if plan_payload.get("extracted_params"):

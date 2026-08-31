@@ -341,7 +341,7 @@ class TestOtaNode:
 
         async def fake_handle_ota_trip(request, user_id, trace_id, confirm=False,
                                        request_id="", selected_option_ids=None,
-                                       progress_callback=None):
+                                       selected_options=None, progress_callback=None):
             captured["capability"] = request.capability
             captured["user_input"] = request.entities.get("_user_input")
             captured["user_id"] = user_id
@@ -366,9 +366,13 @@ class TestOtaNode:
             "user_input": "北京到上海经济舱",
             "session_id": "sess-1",
             "trace_id": "trace-1",
-            "progress_callback": progress_cb,
         }
-        result = await flow.ota_node(state)
+        # 回调经 ContextVar 传递（state 需可序列化以支持 checkpointer）
+        flow.set_callbacks(progress_callback=progress_cb)
+        try:
+            result = await flow.ota_node(state)
+        finally:
+            flow.set_callbacks(progress_callback=None, stream_callback=None)
 
         assert result["agent_name"] == "ota"
         assert result["result"]["status"] == "waiting_confirm"

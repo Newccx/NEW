@@ -131,6 +131,7 @@ async def natural_language_query_stream(
     request_id: str = "",
     capability: str = "",
     option_id: str = "",
+    selected_options: str = "",
 ):
     """SSE 流式查询 — 分阶段实时输出查询进度，最后返回结果
 
@@ -140,7 +141,8 @@ async def natural_language_query_stream(
     阶段 2 OTA 行程新增参数：
     - confirm=true + request_id：第二阶段确认（走 ota_coordinator_client.confirm）
     - capability：强制指定业务能力（透传到 capability_request）
-    - option_id：用户选中的 option_id（多选用逗号分隔；单选时直接传字符串）
+    - selected_options：用户在前端按 leg 分组选中的 option，JSON 字符串 {"leg": "option_id"}。
+      旧字段 option_id（逗号分隔 list）保留向后兼容；新前端优先发 selected_options。
     """
     import asyncio
     import json
@@ -150,10 +152,24 @@ async def natural_language_query_stream(
     sid = session_id or str(uuid.uuid4())
     stream_trace_id = str(uuid.uuid4())
 
-    # option_id 支持多选（逗号分隔）；空字符串视为「按默认方案」
-    selected_option_ids: list[str] = []
-    if option_id:
+    # selected_options 优先（per-leg dict）；缺失时回退到老 option_id（list 形式）
+    selected_options_dict: dict[str, str] = {}
+    if selected_options:
+        try:
+            parsed = json.loads(selected_options)
+            if isinstance(parsed, dict):
+                # 仅保留 str→str 映射，过滤空值
+                selected_options_dict = {str(k): str(v) for k, v in parsed.items() if k and v}
+        except (ValueError, TypeError):
+            logger.warning("selected_options JSON 解析失败，按空选项处理: %r", selected_options[:200])
+
+    selected_option_ids: list[str] = list(selected_options_dict.values())
+    if not selected_option_ids and option_id:
+        # 老路径：逗号分隔字符串（向后兼容）
         selected_option_ids = [seg.strip() for seg in option_id.split(",") if seg.strip()]
+        # 老 list 形式回填成 dict（用 idx 当 leg，但 ota-coordinator 需要 leg 名）
+        # 这里保留 list 路径，给老前端一个兜底；新前端走 selected_options
+        selected_options_dict = {}
 
     # 提取用户数据权限（行级安全）
     user_permissions = {
@@ -205,6 +221,7 @@ async def natural_language_query_stream(
                     confirmation_request_id=request_id,
                     capability=capability or None,
                     selected_option_ids=selected_option_ids,
+                    selected_options=selected_options_dict,
                 )
                 # 持久化：保存助手回复（数据用标准 Markdown 表格，与 POST /query 一致）
                 try:

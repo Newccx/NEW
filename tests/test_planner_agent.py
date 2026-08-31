@@ -180,10 +180,76 @@ class TestPlanGeneratorStub:
         from services.planner_agent.plan_generator import PlanGenerator
         gen = PlanGenerator(llm_client=None)
         plan = await gen.generate(goal="明天去上海出差订机票和酒店")
-        assert len(plan.steps) == 11
+        assert len(plan.steps) == 9
         # 酒店查询 s2 依赖去程航班查询 s1
         assert plan.steps[1].action == "search_hotels"
         assert plan.steps[1].after == ["s1"]
+
+    @pytest.mark.asyncio
+    async def test_generate_book_trip_per_leg_train(self):
+        """出差 + depart_transport=train 时：去程 s1 应用 train-agent-v1 + search_trains，
+        字段名 from_station/to_station；其他 leg 仍 flight/hotel 默认。"""
+        from services.planner_agent.plan_generator import PlanGenerator
+        gen = PlanGenerator(llm_client=None)
+        plan = await gen.generate(
+            goal="明天去上海出差订火车票和酒店",
+            context={
+                "extracted_params": {
+                    "from_city": "BJS", "to_city": "SHA",
+                    "depart_date": "2026-09-01", "return_date": "2026-09-03",
+                    "depart_transport": "train", "return_transport": "train",
+                },
+            },
+        )
+        # s1：去程用 train
+        assert plan.steps[0].agent_id == "train-agent-v1"
+        assert plan.steps[0].action == "search_trains"
+        assert plan.steps[0].params.get("from_station") == "BJS"
+        assert plan.steps[0].params.get("to_station") == "SHA"
+        # s2：酒店仍 hotel-agent
+        assert plan.steps[1].agent_id == "hotel-agent-v1"
+        # s3：回程也是 train
+        assert plan.steps[2].agent_id == "train-agent-v1"
+        assert plan.steps[2].action == "search_trains"
+        # s4：去程 create 用 train agent
+        assert plan.steps[3].action == "create_train_order"
+        # s6：回程 create 也用 train agent
+        assert plan.steps[5].action == "create_train_order"
+        # s7/s9：pay 都用 train agent
+        assert plan.steps[6].action == "pay_train_order"
+        assert plan.steps[8].action == "pay_train_order"
+
+    @pytest.mark.asyncio
+    async def test_generate_book_trip_mixed_transport(self):
+        """出差 + depart=flight / return=train：去程 flight，回程 train。"""
+        from services.planner_agent.plan_generator import PlanGenerator
+        gen = PlanGenerator(llm_client=None)
+        plan = await gen.generate(
+            goal="明天去上海出差，去飞机回火车",
+            context={
+                "extracted_params": {
+                    "from_city": "BJS", "to_city": "SHA",
+                    "depart_date": "2026-09-01", "return_date": "2026-09-03",
+                    "depart_transport": "flight", "return_transport": "train",
+                },
+            },
+        )
+        # s1 去程 flight
+        assert plan.steps[0].agent_id == "flight-agent-v1"
+        assert plan.steps[0].action == "search_flights"
+        assert plan.steps[0].params.get("from_city") == "BJS"
+        # s3 回程 train
+        assert plan.steps[2].agent_id == "train-agent-v1"
+        assert plan.steps[2].action == "search_trains"
+        assert plan.steps[2].params.get("from_station") == "SHA"
+        assert plan.steps[2].params.get("to_station") == "BJS"
+        # s4 去程 create_flight_order
+        assert plan.steps[3].action == "create_flight_order"
+        # s6 回程 create_train_order
+        assert plan.steps[5].action == "create_train_order"
+        # s7 pay flight, s9 pay train
+        assert plan.steps[6].action == "pay_flight_order"
+        assert plan.steps[8].action == "pay_train_order"
 
     @pytest.mark.asyncio
     async def test_generate_empty_goal_raises(self):
@@ -263,16 +329,16 @@ class TestPlannerA2AEndpoint:
                     "agent_id": "flight-agent-v1",
                     "capabilities": [
                         {"name": "search_flights", "required_params": ["from_city", "to_city", "date"]},
-                        {"name": "create_order"},
-                        {"name": "pay"},
+                        {"name": "create_flight_order"},
+                        {"name": "pay_flight_order"},
                     ],
                 },
                 "hotel-agent-v1": {
                     "agent_id": "hotel-agent-v1",
                     "capabilities": [
                         {"name": "search_hotels", "required_params": ["city"]},
-                        {"name": "create_order"},
-                        {"name": "pay"},
+                        {"name": "create_hotel_order"},
+                        {"name": "pay_hotel_order"},
                     ],
                 },
                 "ota-coordinator-v1": {
@@ -313,16 +379,16 @@ class TestPlannerA2AEndpoint:
                 "agent_id": "flight-agent-v1",
                 "capabilities": [
                     {"name": "search_flights", "required_params": ["from_city", "to_city", "date"]},
-                    {"name": "create_order"},
-                    {"name": "pay"},
+                    {"name": "create_flight_order"},
+                    {"name": "pay_flight_order"},
                 ],
             },
             "hotel-agent-v1": {
                 "agent_id": "hotel-agent-v1",
                 "capabilities": [
                     {"name": "search_hotels", "required_params": ["city"]},
-                    {"name": "create_order"},
-                    {"name": "pay"},
+                    {"name": "create_hotel_order"},
+                    {"name": "pay_hotel_order"},
                 ],
             },
             "ota-coordinator-v1": {

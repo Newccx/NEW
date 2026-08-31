@@ -50,22 +50,20 @@ PROMPT_TEMPLATE = """你是行程规划助手。请根据用户目标拆解为 A
 【字段语义】
 - mode=read：仅查询，无副作用，可任意重跑（search_*）
 - mode=write：产生副作用（create_order / pay / cancel），必须填 idempotency_key
-- requires_confirmation：true 时编排器在该步前停下，返回 request_id 让用户确认
-- options_ref：用于 wait_user_confirm 步骤关联上层的候选项 ref
+- requires_confirmation：保留字段；两阶段由 /plan（只跑 read）/confirm（只跑 write）端点天然分隔，勿在 plan 内插入 wait 节点
+- options_ref：预留字段；编排器在 /plan 阶段从 search 结果组装候选项，非 A2A step
 - leg：book_trip 场景区分去程/酒店/回程
 
-【book_trip 标准 11 步模板】
-1. search_flight_outbound        (read, leg=departure)
-2. search_hotel                  (read, leg=hotel)
-3. search_flight_return          (read, leg=return)
-4. compare_options               (read, options_ref=compare_set, 客户端组装候选项)
-5. wait_user_confirm             (write, requires_confirmation=true, options_ref=compare_set)
-6. create_flight_outbound_order  (write, leg=departure, idempotency_key=...)
-7. create_hotel_order            (write, leg=hotel,        idempotency_key=...)
-8. create_flight_return_order    (write, leg=return,      idempotency_key=...)
-9. pay_flight_outbound           (write, leg=departure, idempotency_key=...)
-10. pay_hotel                    (write, leg=hotel,        idempotency_key=...)
-11. pay_flight_return            (write, leg=return,      idempotency_key=...)
+【book_trip 标准 9 步模板】
+1. search_flights                (read, leg=departure)
+2. search_hotels                 (read, leg=hotel)
+3. search_flights                (read, leg=return)
+4. create_flight_order           (write, leg=departure, idempotency_key=...)
+5. create_hotel_order            (write, leg=hotel,        idempotency_key=...)
+6. create_flight_order           (write, leg=return,      idempotency_key=...)
+7. pay_flight_order              (write, leg=departure, idempotency_key=...)
+8. pay_hotel_order               (write, leg=hotel,        idempotency_key=...)
+9. pay_flight_order              (write, leg=return,      idempotency_key=...)
 （trip_id 由系统分配，{{trip_id}} 占位即可）
 
 约束：
@@ -160,14 +158,17 @@ class PlanGenerator:
         return json.loads(match.group(0))
 
     def _stub_plan(self, goal: str, agent_cards: list[dict], context: dict | None = None) -> Plan:
-        """降级 Plan（骨架阶段 + 阶段 2 WAIT_USER_CONFIRM 模板）。
+        """降级 Plan（骨架阶段 + 阶段 2 两阶段模板）。
 
         路由规则（关键词 → 模板）：
-        - 出差/行程/差旅/商务出行 → book_trip 11 步（search×3 + compare + wait_user_confirm
-                                       + create×3 + pay×3，含 WRITE 幂等键 + 用户确认节点）
-        - 机票/航班/flight          → book_flight 4 步（search + wait_user_confirm + create + pay）
-        - 酒店/住宿/hotel           → book_hotel 3 步（search + wait_user_confirm + create）
-        - 火车/高铁/train           → book_train 3 步（search + wait_user_confirm + create）
+        - 出差/行程/差旅/商务出行 → book_trip 9 步（search×3 + create×3 + pay×3，含 WRITE 幂等键）
+        - 机票/航班/flight          → book_flight 3 步（search + create + pay）
+        - 酒店/住宿/hotel           → book_hotel 2 步（search + create）
+        - 火车/高铁/train           → book_train 2 步（search + create）
+
+        compare_options / wait_user_confirm 不在此生成——它们是编排器内部控制流节点，
+        由 ota-coordinator 的 /plan（read）/confirm（write）两阶段端点承接，
+        而非需要 A2A dispatch 的 worker step（否则 plan_validator 会因白名单缺失拒绝）。
 
         params 从 context.extracted_params 填充（ota-coordinator 已抽取），
         缺省时用 "TODO" 兜底，让 plan_validator 必填参数校验通过。
@@ -186,20 +187,75 @@ class PlanGenerator:
 
         steps: list[dict] = []
 
-        # ──────────────── book_trip：出差/行程 11 步标准模板 ────────────────
+        # ──────────────── book_trip：出差/行程 11 步标准模板（per-leg transport 动态生成） ────────────────
+        #
+        # per-leg transport 配置（ota-coordinator 抽取后传入）：
+        # - depart_transport: "flight" | "train"
+        # - return_transport: "flight" | "train"
+        # 任一字段缺失则默认 "flight"（向后兼容）。
+        #
+        # TRANSPORT_SPEC 描述一个 transport 对应的 worker agent + A2A capability +
+        # params 字段映射（flight: from_city/to_city；train: from_station/to_station）。
+        TRANSPORT_SPEC = {
+            "flight": {
+                "agent_id": "flight-agent-v1",
+                "search_action": "search_flights",
+                "create_action": "create_flight_order",
+                "pay_action": "pay_flight_order",
+                "from_key": "from_city",
+                "to_key": "to_city",
+            },
+            "train": {
+                "agent_id": "train-agent-v1",
+                "search_action": "search_trains",
+                "create_action": "create_train_order",
+                "pay_action": "pay_train_order",
+                "from_key": "from_station",
+                "to_key": "to_station",
+            },
+        }
+        depart_spec = TRANSPORT_SPEC.get(
+            extracted.get("depart_transport", "flight"), TRANSPORT_SPEC["flight"]
+        )
+        return_spec = TRANSPORT_SPEC.get(
+            extracted.get("return_transport", "flight"), TRANSPORT_SPEC["flight"]
+        )
+
         is_trip = any(k in lower for k in ["出差", "行程", "差旅", "商务出行"])
         if is_trip:
+            # 构造 leg 搜索 step（按 transport 选 flight vs train）
+            from_city = extracted.get("from_city", "TODO")
+            to_city = extracted.get("to_city", "TODO")
+            depart_date = extracted.get("depart_date", extracted.get("date", "TODO"))
+            return_date = extracted.get("return_date", "TODO")
+
+            # s1：去程 search（flight 或 train，按 depart_transport）
+            s1_search_params = {
+                depart_spec["from_key"]: from_city,
+                depart_spec["to_key"]: to_city,
+                "date": depart_date,
+            }
+            # s3：回程 search（from/to 对调）
+            s3_search_params = {
+                return_spec["from_key"]: to_city,
+                return_spec["to_key"]: from_city,
+                "date": return_date,
+            }
+
+            # product_id 字段：flight 调 flight_id，train 调 train_id（按 transport 切换）
+            depart_id_field = depart_spec["from_key"].replace("from_", "") + "_id"  # from_city→city_id 不对，特殊处理
+            depart_id_field = "flight_id" if depart_spec["agent_id"] == "flight-agent-v1" else "train_id"
+            return_id_field = "flight_id" if return_spec["agent_id"] == "flight-agent-v1" else "train_id"
+
             steps = [
-                # 1) 去程航班查询（read, leg=departure）
+                # 1) 去程查询（read, leg=departure）
                 {
-                    "id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights",
-                    "params": {
-                        "from_city": extracted.get("from_city", "TODO"),
-                        "to_city": extracted.get("to_city", "TODO"),
-                        "date": extracted.get("depart_date", extracted.get("date", "TODO")),
-                    },
+                    "id": "s1",
+                    "agent_id": depart_spec["agent_id"],
+                    "action": depart_spec["search_action"],
+                    "params": s1_search_params,
                     "after": [],
-                    "rationale": "去程航班查询（read，无副作用）",
+                    "rationale": f"去程{depart_spec['search_action']}查询（read，无副作用）",
                     "mode": "read", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": None,
                     "leg": "departure",
@@ -208,9 +264,9 @@ class PlanGenerator:
                 {
                     "id": "s2", "agent_id": "hotel-agent-v1", "action": "search_hotels",
                     "params": {
-                        "city": extracted.get("to_city", extracted.get("city", "TODO")),
-                        "check_in": extracted.get("depart_date", "TODO"),
-                        "check_out": extracted.get("return_date", "TODO"),
+                        "city": to_city,
+                        "check_in": depart_date,
+                        "check_out": return_date,
                     },
                     "after": ["s1"],
                     "rationale": "酒店查询（read，无副作用）",
@@ -218,104 +274,94 @@ class PlanGenerator:
                     "options_ref": None, "idempotency_key": None,
                     "leg": "hotel",
                 },
-                # 3) 回程航班查询（read, leg=return）
+                # 3) 回程查询（read, leg=return）
                 {
-                    "id": "s3", "agent_id": "flight-agent-v1", "action": "search_flights",
-                    "params": {
-                        "from_city": extracted.get("to_city", "TODO"),
-                        "to_city": extracted.get("from_city", "TODO"),
-                        "date": extracted.get("return_date", "TODO"),
-                    },
+                    "id": "s3",
+                    "agent_id": return_spec["agent_id"],
+                    "action": return_spec["search_action"],
+                    "params": s3_search_params,
                     "after": ["s2"],
-                    "rationale": "回程航班查询（read，无副作用）",
+                    "rationale": f"回程{return_spec['search_action']}查询（read，无副作用）",
                     "mode": "read", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": None,
                     "leg": "return",
                 },
-                # 4) 客户端组装 compare 结果（read，ota-coordinator 在 step 数据里回传候选项）
+                # 4) 创建去程订单（write，params 待用户选定后回填）
                 {
-                    "id": "s4", "agent_id": "ota-coordinator-v1", "action": "compare_options",
-                    "params": {"ref": "compare_set"},
+                    "id": "s4",
+                    "agent_id": depart_spec["agent_id"],
+                    "action": depart_spec["create_action"],
+                    "params": {depart_id_field: "TODO", "sku": "TODO", "passenger": "TODO", "contact": "TODO"},
                     "after": ["s3"],
-                    "rationale": "前端组装 compare 候选项（read）",
-                    "mode": "read", "requires_confirmation": False,
-                    "options_ref": "compare_set", "idempotency_key": None,
-                    "leg": None,
-                },
-                # 5) 等用户确认（write，编排器在此停下返回 request_id）
-                {
-                    "id": "s5", "agent_id": "ota-coordinator-v1", "action": "wait_user_confirm",
-                    "params": {"ref": "compare_set"},
-                    "after": ["s4"],
-                    "rationale": "等待用户确认 compare 结果（write，触发 WAIT_USER_CONFIRM）",
-                    "mode": "write", "requires_confirmation": True,
-                    "options_ref": "compare_set", "idempotency_key": _idem("wait_user_confirm"),
-                    "leg": None,
-                },
-                # 6) 创建去程订单（write）
-                {
-                    "id": "s6", "agent_id": "flight-agent-v1", "action": "create_order",
-                    "params": {"leg": "departure"},
-                    "after": ["s5"],
-                    "rationale": "创建去程航班订单（write，需幂等）",
+                    "rationale": f"创建去程{depart_spec['create_action']}（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
-                    "options_ref": None, "idempotency_key": _idem("create_flight_outbound_order"),
+                    "options_ref": None,
+                    "idempotency_key": _idem(f"{depart_spec['create_action']}_outbound"),
                     "leg": "departure",
                 },
-                # 7) 创建酒店订单（write）
+                # 5) 创建酒店订单（write）
                 {
-                    "id": "s7", "agent_id": "hotel-agent-v1", "action": "create_order",
-                    "params": {"leg": "hotel"},
-                    "after": ["s5"],
+                    "id": "s5", "agent_id": "hotel-agent-v1", "action": "create_hotel_order",
+                    "params": {"hotel_id": "TODO", "sku": "TODO", "guest": "TODO", "contact": "TODO"},
+                    "after": ["s3"],
                     "rationale": "创建酒店订单（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("create_hotel_order"),
                     "leg": "hotel",
                 },
-                # 8) 创建回程订单（write）
+                # 6) 创建回程订单（write）
                 {
-                    "id": "s8", "agent_id": "flight-agent-v1", "action": "create_order",
-                    "params": {"leg": "return"},
-                    "after": ["s5"],
-                    "rationale": "创建回程航班订单（write，需幂等）",
+                    "id": "s6",
+                    "agent_id": return_spec["agent_id"],
+                    "action": return_spec["create_action"],
+                    "params": {return_id_field: "TODO", "sku": "TODO", "passenger": "TODO", "contact": "TODO"},
+                    "after": ["s3"],
+                    "rationale": f"创建回程{return_spec['create_action']}（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
-                    "options_ref": None, "idempotency_key": _idem("create_flight_return_order"),
+                    "options_ref": None,
+                    "idempotency_key": _idem(f"{return_spec['create_action']}_return"),
                     "leg": "return",
                 },
-                # 9) 支付去程（write）
+                # 7) 支付去程（write）
                 {
-                    "id": "s9", "agent_id": "flight-agent-v1", "action": "pay",
-                    "params": {"leg": "departure"},
-                    "after": ["s6"],
-                    "rationale": "支付去程航班（write，需幂等）",
+                    "id": "s7",
+                    "agent_id": depart_spec["agent_id"],
+                    "action": depart_spec["pay_action"],
+                    "params": {"order_no": "TODO"},
+                    "after": ["s4"],
+                    "rationale": f"支付去程{depart_spec['pay_action']}（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
-                    "options_ref": None, "idempotency_key": _idem("pay_flight_outbound"),
+                    "options_ref": None,
+                    "idempotency_key": _idem(f"{depart_spec['pay_action']}_outbound"),
                     "leg": "departure",
                 },
-                # 10) 支付酒店（write）
+                # 8) 支付酒店（write）
                 {
-                    "id": "s10", "agent_id": "hotel-agent-v1", "action": "pay",
-                    "params": {"leg": "hotel"},
-                    "after": ["s7"],
+                    "id": "s8", "agent_id": "hotel-agent-v1", "action": "pay_hotel_order",
+                    "params": {"order_no": "TODO"},
+                    "after": ["s5"],
                     "rationale": "支付酒店（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("pay_hotel"),
                     "leg": "hotel",
                 },
-                # 11) 支付回程（write）
+                # 9) 支付回程（write）
                 {
-                    "id": "s11", "agent_id": "flight-agent-v1", "action": "pay",
-                    "params": {"leg": "return"},
-                    "after": ["s8"],
-                    "rationale": "支付回程航班（write，需幂等）",
+                    "id": "s9",
+                    "agent_id": return_spec["agent_id"],
+                    "action": return_spec["pay_action"],
+                    "params": {"order_no": "TODO"},
+                    "after": ["s6"],
+                    "rationale": f"支付回程{return_spec['pay_action']}（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
-                    "options_ref": None, "idempotency_key": _idem("pay_flight_return"),
+                    "options_ref": None,
+                    "idempotency_key": _idem(f"{return_spec['pay_action']}_return"),
                     "leg": "return",
                 },
             ]
             return plan_from_dict({"goal": goal, "steps": steps})
 
-        # ──────────────── book_flight：机票 4 步 ────────────────
+        # ──────────────── book_flight：机票 3 步 ────────────────
         if any(k in lower for k in ["机票", "航班", "flight"]):
             steps = [
                 {
@@ -331,27 +377,18 @@ class PlanGenerator:
                     "options_ref": None, "idempotency_key": None, "leg": None,
                 },
                 {
-                    "id": "s2", "agent_id": "ota-coordinator-v1", "action": "wait_user_confirm",
-                    "params": {"ref": "flight_set"},
+                    "id": "s2", "agent_id": "flight-agent-v1", "action": "create_flight_order",
+                    "params": {"flight_id": "TODO", "sku": "TODO", "passenger": "TODO", "contact": "TODO"},
                     "after": ["s1"],
-                    "rationale": "等待用户确认航班（write，触发 WAIT_USER_CONFIRM）",
-                    "mode": "write", "requires_confirmation": True,
-                    "options_ref": "flight_set", "idempotency_key": _idem("wait_user_confirm"),
-                    "leg": None,
-                },
-                {
-                    "id": "s3", "agent_id": "flight-agent-v1", "action": "create_order",
-                    "params": {},
-                    "after": ["s2"],
                     "rationale": "创建机票订单（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("create_flight_order"),
                     "leg": None,
                 },
                 {
-                    "id": "s4", "agent_id": "flight-agent-v1", "action": "pay",
-                    "params": {},
-                    "after": ["s3"],
+                    "id": "s3", "agent_id": "flight-agent-v1", "action": "pay_flight_order",
+                    "params": {"order_no": "TODO"},
+                    "after": ["s2"],
                     "rationale": "支付机票（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("pay_flight"),
@@ -360,7 +397,7 @@ class PlanGenerator:
             ]
             return plan_from_dict({"goal": goal, "steps": steps})
 
-        # ──────────────── book_hotel：酒店 3 步 ────────────────
+        # ──────────────── book_hotel：酒店 2 步 ────────────────
         if any(k in lower for k in ["酒店", "住宿", "hotel"]):
             steps = [
                 {
@@ -376,18 +413,9 @@ class PlanGenerator:
                     "options_ref": None, "idempotency_key": None, "leg": None,
                 },
                 {
-                    "id": "s2", "agent_id": "ota-coordinator-v1", "action": "wait_user_confirm",
-                    "params": {"ref": "hotel_set"},
+                    "id": "s2", "agent_id": "hotel-agent-v1", "action": "create_hotel_order",
+                    "params": {"hotel_id": "TODO", "sku": "TODO", "guest": "TODO", "contact": "TODO"},
                     "after": ["s1"],
-                    "rationale": "等待用户确认酒店（write，触发 WAIT_USER_CONFIRM）",
-                    "mode": "write", "requires_confirmation": True,
-                    "options_ref": "hotel_set", "idempotency_key": _idem("wait_user_confirm"),
-                    "leg": None,
-                },
-                {
-                    "id": "s3", "agent_id": "hotel-agent-v1", "action": "create_order",
-                    "params": {},
-                    "after": ["s2"],
                     "rationale": "创建酒店订单（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("create_hotel_order"),
@@ -396,7 +424,7 @@ class PlanGenerator:
             ]
             return plan_from_dict({"goal": goal, "steps": steps})
 
-        # ──────────────── book_train：火车 3 步 ────────────────
+        # ──────────────── book_train：火车 2 步 ────────────────
         if any(k in lower for k in ["火车", "高铁", "train"]):
             steps = [
                 {
@@ -412,18 +440,9 @@ class PlanGenerator:
                     "options_ref": None, "idempotency_key": None, "leg": None,
                 },
                 {
-                    "id": "s2", "agent_id": "ota-coordinator-v1", "action": "wait_user_confirm",
-                    "params": {"ref": "train_set"},
+                    "id": "s2", "agent_id": "train-agent-v1", "action": "create_train_order",
+                    "params": {"train_id": "TODO", "sku": "TODO", "passenger": "TODO", "contact": "TODO"},
                     "after": ["s1"],
-                    "rationale": "等待用户确认车次（write，触发 WAIT_USER_CONFIRM）",
-                    "mode": "write", "requires_confirmation": True,
-                    "options_ref": "train_set", "idempotency_key": _idem("wait_user_confirm"),
-                    "leg": None,
-                },
-                {
-                    "id": "s3", "agent_id": "train-agent-v1", "action": "create_order",
-                    "params": {},
-                    "after": ["s2"],
                     "rationale": "创建火车票订单（write，需幂等）",
                     "mode": "write", "requires_confirmation": False,
                     "options_ref": None, "idempotency_key": _idem("create_train_order"),

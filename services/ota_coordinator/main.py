@@ -117,12 +117,163 @@ class PlanResponse(BaseModel):
     message: str | None = None
     missing_fields: list[dict] | None = None
     extracted_params: dict | None = None
+    # 前端 waiting_confirm 卡片所需的候选项（按 leg 分组 + 摘要）。
+    # 主服务 ota_coordinator_client 期待这两个字段存在（.get("options", []) / .get("leg_summaries", [])）。
+    options: list[dict] = []
+    leg_summaries: list[dict] = []
+
+
+# ─────────────────────────── 候选项聚合 ───────────────────────────
+
+# 每个 leg 最多保留多少候选项（避免一次返回太多让前端渲染卡顿）
+_MAX_OPTIONS_PER_LEG = 5
+
+
+def _summarize_leg(leg_name: str, item_count: int) -> str:
+    """生成 leg 摘要文本（前端 plan 卡片顶部展示）。"""
+    leg_label = {"departure": "去程", "hotel": "酒店", "return": "回程"}.get(leg_name, leg_name)
+    return f"{leg_label}（{item_count} 个候选项）"
+
+
+def _flight_item_to_option(leg: str, item: dict, idx: int) -> dict:
+    """把 TripSim search_flights 返回的 item 转成 option dict。"""
+    flight_id = item.get("flight_id")
+    flight_no = item.get("flight_no", "")
+    airline = item.get("airline_name", "")
+    dep_time = item.get("departure_time", "")
+    arr_time = item.get("arrival_time", "")
+    price = item.get("min_price")
+    # dep_time 形如 "2026-09-01T08:00:00"，截短为 "08:00"
+    dep_short = dep_time.split("T")[1][:5] if "T" in dep_time else dep_time
+    arr_short = arr_time.split("T")[1][:5] if "T" in arr_time else arr_time
+    summary = f"{flight_no} {airline} {dep_short}-{arr_short} ¥{price}" if price else f"{flight_no} {airline} {dep_short}-{arr_short}"
+    return {
+        "option_id": f"{leg}:flight:{flight_id}",
+        "leg": leg,
+        "item_type": "flight",
+        "summary": summary,
+        "flight_id": flight_id,
+        "price": price,
+        "raw": item,
+    }
+
+
+def _train_item_to_option(leg: str, item: dict, idx: int) -> dict:
+    """把 TripSim search_trains 返回的 item 转成 option dict。
+
+    字段名容错：TripSim mock 可能返回 `train_trip_id` 或 `train_id`，价格字段可能
+    叫 `min_price` 或 `price`。train_no 优先取顶层字段，缺失则用 train_type + id。
+    """
+    train_id = item.get("train_trip_id") or item.get("train_id") or item.get("id")
+    train_no = item.get("train_no", "")
+    train_type = item.get("train_type", "")
+    dep_station = item.get("departure_station_name") or item.get("departure_station", "")
+    arr_station = item.get("arrival_station_name") or item.get("arrival_station", "")
+    dep_time = item.get("departure_time", "")
+    arr_time = item.get("arrival_time", "")
+    price = item.get("min_price") or item.get("price")
+    dep_short = dep_time.split("T")[1][:5] if "T" in dep_time else dep_time
+    arr_short = arr_time.split("T")[1][:5] if "T" in arr_time else arr_time
+    head = f"{train_type}{train_no}".strip() or f"车次{train_id}"
+    summary = f"{head} {dep_station}-{arr_station} {dep_short}-{arr_short} ¥{price}" if price else (
+        f"{head} {dep_station}-{arr_station} {dep_short}-{arr_short}"
+    )
+    return {
+        "option_id": f"{leg}:train:{train_id}",
+        "leg": leg,
+        "item_type": "train",
+        "summary": summary,
+        "train_id": train_id,
+        "price": price,
+        "raw": item,
+    }
+
+
+def _hotel_item_to_option(leg: str, item: dict, idx: int) -> dict:
+    """把 TripSim search_hotels 返回的 item 转成 option dict。"""
+    hotel_id = item.get("hotel_id")
+    name = item.get("hotel_name", "")
+    star = item.get("star_rating")
+    score = item.get("rating_score")
+    price = item.get("min_price")
+    summary = f"{name} {star}★ 评分{score} ¥{price}" if price else f"{name} {star}★ 评分{score}"
+    return {
+        "option_id": f"{leg}:hotel:{hotel_id}",
+        "leg": leg,
+        "item_type": "hotel",
+        "summary": summary,
+        "hotel_id": hotel_id,
+        "price": price,
+        "raw": item,
+    }
+
+
+def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[dict], list[dict]]:
+    """从 plan.steps + read_step_results 提取候选项，按 leg 分组。
+
+    返回 (options, leg_summaries)：
+    - options: 扁平候选项列表，每项含 option_id/leg/item_type/summary/raw
+    - leg_summaries: 每个 leg 一行摘要（按 plan.steps 中 leg 出现顺序）
+    """
+    options: list[dict] = []
+    legs_order: list[str] = []
+    legs_count: dict[str, int] = {}
+
+    # 用 step_id 索引 → step.leg + step.action（StepResult 不含 action，需回查 plan）
+    step_meta: dict[str, tuple[str, str]] = {
+        s.id: ((s.leg or ""), s.action) for s in plan.steps
+    }
+
+    for r in read_step_results:
+        leg, action = step_meta.get(r.step_id, ("", ""))
+        if not leg:
+            continue
+        # 只取真正成功的 read 步骤；failed / input_required / skipped 都跳过
+        if r.status != "completed":
+            continue
+        data = (r.data or {}).get("data") if isinstance(r.data, dict) else None
+        if not isinstance(data, dict):
+            continue
+        items = data.get("items") or []
+        if not items:
+            continue
+
+        if leg not in legs_order:
+            legs_order.append(leg)
+        legs_count[leg] = legs_count.get(leg, 0) + len(items[:_MAX_OPTIONS_PER_LEG])
+
+        # 决定 item 转换器（按 A2A action 分派）
+        if action == "search_flights":
+            converter = _flight_item_to_option
+        elif action == "search_trains":
+            converter = _train_item_to_option
+        elif action == "search_hotels":
+            converter = _hotel_item_to_option
+        else:
+            converter = None
+        if converter is None:
+            continue
+
+        for i, item in enumerate(items[:_MAX_OPTIONS_PER_LEG]):
+            options.append(converter(leg, item, i))
+
+    leg_summaries = [
+        {"leg": leg, "summary": _summarize_leg(leg, legs_count.get(leg, 0))}
+        for leg in legs_order
+    ]
+    return options, leg_summaries
 
 
 class ConfirmRequest(BaseModel):
     """阶段 2：/confirm 端点请求（按 request_id 执行 WRITE 步骤）。"""
     request_id: str
+    # 客户端 overrides（按 step.id 覆盖 params）
     overrides: dict[str, dict] | None = None
+    # per-leg option_id 选择（{leg: option_id}）——前端新路径，
+    # 与 overrides 同时存在时 selected_options 优先；解析后回填到 create_*_order 的 params。
+    selected_options: dict[str, str] | None = None
+    # 旧路径：option_id 列表（向后兼容）
+    selected_option_ids: list[str] | None = None
 
 
 class ConfirmResponse(BaseModel):
@@ -445,6 +596,9 @@ async def create_plan(req: PlanRequest, request: Request):
     # 4. 只跑 READ 步骤（search/compare）
     result = await orchestrator.run_plan(plan, mode_filter="read")
 
+    # 4.5 从 READ 结果聚合候选项（按 leg 分组）+ 段摘要，前端确认卡片用
+    options, leg_summaries = _aggregate_options(plan, result.step_results)
+
     # 5. 落 Redis（pending_confirm）
     if plan_store is None:
         raise HTTPException(status_code=503, detail="plan store 不可用（Redis 未就绪）")
@@ -457,6 +611,8 @@ async def create_plan(req: PlanRequest, request: Request):
         "read_step_results": [r.to_dict() for r in result.step_results],
         "extracted_params": extracted_params,
         "user_constraints": req.user_constraints or {},
+        "options": options,
+        "leg_summaries": leg_summaries,
         "status": STATUS_PENDING_CONFIRM,
     }
     await plan_store.save(request_id, payload)
@@ -483,6 +639,8 @@ async def create_plan(req: PlanRequest, request: Request):
         read_step_results=[r.to_dict() for r in result.step_results],
         pending_write_steps=pending,
         overall_status=overall,
+        options=options,
+        leg_summaries=leg_summaries,
     )
 
 
@@ -522,10 +680,38 @@ async def confirm_plan(req: ConfirmRequest, request: Request):
 
     # 3. 还原 Plan + 应用 overrides
     plan: Plan = plan_from_dict(payload["plan"])
-    if req.overrides:
+
+    # 3.1 把 per-leg selected_options 翻译成 step.overrides
+    # 语义：option_id 形如 "{leg}:{item_type}:{item_id}"（_aggregate_options 生成的格式）；
+    #       把 leg 对应 create_*_order step 的 params 回填 flight_id / hotel_id / train_id。
+    effective_overrides: dict[str, dict] = dict(req.overrides or {})
+    if req.selected_options:
+        for leg, option_id in req.selected_options.items():
+            if not option_id or ":" not in option_id:
+                continue
+            parts = option_id.split(":")
+            if len(parts) < 3:
+                continue
+            _, item_type, item_id = parts[0], parts[1], parts[2]
+            # item_type → create step 的 product id 字段
+            id_field = {
+                "flight": "flight_id",
+                "train": "train_id",
+                "hotel": "hotel_id",
+            }.get(item_type)
+            if id_field is None:
+                continue
+            # 找到该 leg 对应的 create_*_order step（mode=write 且 leg=leg）
+            for step in plan.steps:
+                if step.mode == "write" and step.leg == leg and "create_" in step.action:
+                    existing = effective_overrides.get(step.id, {})
+                    existing[id_field] = item_id
+                    effective_overrides[step.id] = existing
+
+    if effective_overrides:
         for step in plan.steps:
-            if step.id in req.overrides:
-                step.params = {**step.params, **req.overrides[step.id]}
+            if step.id in effective_overrides:
+                step.params = {**step.params, **effective_overrides[step.id]}
 
     # 4. 续上原 trace_id，保持审计可追溯
     dispatcher.set_trace_context(payload.get("trace_id") or trace_id, correlation_id=req.request_id)

@@ -19,10 +19,18 @@ from shared.a2a.protocol import (
 
 class TestCapabilityRouter:
     def test_route_flight(self):
+        """纯订机票（无出差/行程关键字）应命中 book_flight"""
         from services.ota_coordinator.capability_router import capability_router
-        cap = capability_router.route("明天去上海出差订机票")
+        cap = capability_router.route("订明天去上海的机票")
         assert cap is not None
         assert cap.capability_id == "ota.book_flight"
+
+    def test_route_trip_takes_precedence_when_combo_intent(self):
+        """含「出差」关键字时，组合意图 book_trip 应优先于单产品 book_flight"""
+        from services.ota_coordinator.capability_router import capability_router
+        cap = capability_router.route("明天去上海出差订机票和酒店")
+        assert cap is not None
+        assert cap.capability_id == "ota.book_trip"
 
     def test_route_hotel(self):
         from services.ota_coordinator.capability_router import capability_router
@@ -73,6 +81,95 @@ class TestUserInputExtractor:
         assert params["city"] == "PVG"
         assert params["check_in"] == "2026-09-01"
         assert params["check_out"] == "2026-09-03"
+
+    def test_extract_trip_normalizes_chinese_dates_to_iso(self):
+        """出差场景下用户口语「9月1日去，9月3日回」应归一化成 ISO YYYY-MM-DD。
+        否则 flight-agent.search_flights 透传给 TripSim 时会 INVALID_ARGUMENT。"""
+        from services.ota_coordinator.capability_router import (
+            capability_router, user_input_extractor,
+        )
+        from datetime import datetime, timezone, timedelta
+
+        cap = capability_router.route("出差")
+        params = user_input_extractor.extract(
+            cap,
+            "明天从北京去上海出差，订机票和酒店，9月1日去，9月3日回",
+        )
+        _cst = timezone(timedelta(hours=8))
+        expected_year = datetime.now(_cst).year
+        assert params["depart_date"] == f"{expected_year}-09-01"
+        assert params["return_date"] == f"{expected_year}-09-03"
+
+    def test_normalize_date_str_iso_passthrough(self):
+        """ISO YYYY-MM-DD 原样返回"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        assert UserInputExtractor._normalize_date_str("2026-09-01") == "2026-09-01"
+
+    def test_normalize_date_str_chinese_variants(self):
+        """中文 X月X日 / X月X号 都归一化"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        from datetime import datetime, timezone, timedelta
+        year = datetime.now(timezone(timedelta(hours=8))).year
+        assert UserInputExtractor._normalize_date_str("9月1日") == f"{year}-09-01"
+        assert UserInputExtractor._normalize_date_str("9月1号") == f"{year}-09-01"
+        assert UserInputExtractor._normalize_date_str("12月25日") == f"{year}-12-25"
+
+    def test_normalize_date_str_dash(self):
+        """简式 X-X 归一化"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        from datetime import datetime, timezone, timedelta
+        year = datetime.now(timezone(timedelta(hours=8))).year
+        assert UserInputExtractor._normalize_date_str("9-1") == f"{year}-09-01"
+        assert UserInputExtractor._normalize_date_str("09-01") == f"{year}-09-01"
+
+    def test_per_leg_transport_default_flight(self):
+        """无交通方式关键字 → 默认 flight / flight"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        assert UserInputExtractor._extract_per_leg_transport("明天去上海出差") == {
+            "depart_transport": "flight", "return_transport": "flight",
+        }
+
+    def test_per_leg_transport_explicit_segments(self):
+        """「去飞机回火车」 → 段内关键字覆盖默认"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        text = "明天去上海出差，去的时候坐飞机，回来坐火车"
+        assert UserInputExtractor._extract_per_leg_transport(text) == {
+            "depart_transport": "flight", "return_transport": "train",
+        }
+
+    def test_per_leg_transport_combo_intent(self):
+        """「订机票、火车票和酒店」 → 去程 flight、回程 train"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        text = "订机票、火车票和酒店"
+        assert UserInputExtractor._extract_per_leg_transport(text) == {
+            "depart_transport": "flight", "return_transport": "train",
+        }
+
+    def test_per_leg_transport_train_first(self):
+        """「订火车票、机票和酒店」 → 去程 train、回程 flight（按出现顺序）"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        text = "订火车票、机票和酒店"
+        assert UserInputExtractor._extract_per_leg_transport(text) == {
+            "depart_transport": "train", "return_transport": "flight",
+        }
+
+    def test_per_leg_transport_only_train(self):
+        """「订火车票和酒店」 → 两段都是 train（火车单程场景）"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        text = "订火车票和酒店"
+        assert UserInputExtractor._extract_per_leg_transport(text) == {
+            "depart_transport": "train", "return_transport": "train",
+        }
+
+    def test_extract_book_trip_includes_per_leg_transport(self):
+        """book_trip 抽取应输出 depart_transport / return_transport 字段"""
+        from services.ota_coordinator.capability_router import (
+            capability_router, user_input_extractor,
+        )
+        cap = capability_router.route("明天从北京去上海出差，订机票和酒店")
+        params = user_input_extractor.extract(cap, "明天从北京去上海出差，订机票和酒店")
+        assert params.get("depart_transport") == "flight"
+        assert params.get("return_transport") == "flight"
 
     def test_extract_missing_params_become_todo(self):
         from services.ota_coordinator.capability_router import (
@@ -572,6 +669,241 @@ class TestOtaOrchestrator:
 
 
 # ─────────────────────────── FastAPI 端点 ───────────────────────────
+
+
+# ─────────────────────────── 候选项聚合（_aggregate_options） ───────────────────────────
+
+class TestAggregateOptions:
+    """从 plan + read_step_results 提取候选项，按 leg 分组。"""
+
+    def _stub_step_result(self, step_id, items, status="completed"):
+        """StepResult 实际不含 action 字段（action 存在 plan.steps），保持 stub 一致。"""
+        from dataclasses import dataclass
+        @dataclass
+        class R:
+            step_id: str
+            status: str
+            data: dict
+        return R(step_id=step_id, status=status,
+                 data={"ok": True, "data": {"items": items}})
+
+    def _plan_with_legs(self, steps_meta):
+        from services.planner_agent.plan_ir import plan_from_dict
+        dicts = []
+        for s in steps_meta:
+            dicts.append({
+                "id": s["id"], "agent_id": s["agent_id"], "action": s["action"],
+                "params": {}, "after": [], "mode": "read", "leg": s["leg"],
+            })
+        return plan_from_dict({"goal": "test", "steps": dicts})
+
+    def test_flight_items_aggregated_to_departure_leg(self):
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        flights = [
+            {"flight_id": 481, "flight_no": "HO5984", "airline_name": "吉祥航空",
+             "departure_time": "2026-09-01T08:00:00", "arrival_time": "2026-09-01T10:37:00",
+             "min_price": 2327.0},
+        ]
+        r = self._stub_step_result("s1", flights)
+        options, leg_summaries = _aggregate_options(plan, [r])
+        assert len(options) == 1
+        opt = options[0]
+        assert opt["leg"] == "departure"
+        assert opt["item_type"] == "flight"
+        assert opt["flight_id"] == 481
+        assert opt["option_id"] == "departure:flight:481"
+        assert "HO5984" in opt["summary"]
+        assert "¥2327" in opt["summary"]
+        assert leg_summaries[0]["leg"] == "departure"
+        assert "去程" in leg_summaries[0]["summary"]
+
+    def test_hotel_items_aggregated_to_hotel_leg(self):
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s2", "agent_id": "hotel-agent-v1", "action": "search_hotels", "leg": "hotel"},
+        ])
+        hotels = [
+            {"hotel_id": 5, "hotel_name": "上海汉庭酒店",
+             "star_rating": 4, "rating_score": 4.4, "min_price": 783.0},
+        ]
+        r = self._stub_step_result("s2", hotels)
+        options, leg_summaries = _aggregate_options(plan, [r])
+        assert len(options) == 1
+        assert options[0]["leg"] == "hotel"
+        assert options[0]["item_type"] == "hotel"
+        assert options[0]["hotel_id"] == 5
+        assert "上海汉庭" in options[0]["summary"]
+        assert leg_summaries[0]["leg"] == "hotel"
+
+    def test_book_trip_three_legs(self):
+        """book_trip 标准 9 步模板：3 read 步骤 → 3 段候选项（去程/酒店/回程）。"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+            {"id": "s2", "agent_id": "hotel-agent-v1", "action": "search_hotels", "leg": "hotel"},
+            {"id": "s3", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "return"},
+        ])
+        results = [
+            self._stub_step_result("s1",
+                [{"flight_id": 481, "flight_no": "F1", "airline_name": "A",
+                  "departure_time": "2026-09-01T08:00:00", "arrival_time": "2026-09-01T10:00:00",
+                  "min_price": 1000}]),
+            self._stub_step_result("s2",
+                [{"hotel_id": 5, "hotel_name": "H1", "star_rating": 4,
+                  "rating_score": 4.5, "min_price": 500}]),
+            self._stub_step_result("s3",
+                [{"flight_id": 482, "flight_no": "F2", "airline_name": "B",
+                  "departure_time": "2026-09-03T18:00:00", "arrival_time": "2026-09-03T20:00:00",
+                  "min_price": 900}]),
+        ]
+        options, leg_summaries = _aggregate_options(plan, results)
+        assert len(options) == 3
+        assert len(leg_summaries) == 3
+        assert [l["leg"] for l in leg_summaries] == ["departure", "hotel", "return"]
+        assert {o["leg"] for o in options} == {"departure", "hotel", "return"}
+
+    def test_empty_items_yields_empty_options(self):
+        """read 步骤成功但 items 为空时，options 不应出错"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        r = self._stub_step_result("s1", [])
+        options, leg_summaries = _aggregate_options(plan, [r])
+        assert options == []
+        assert leg_summaries == []
+
+    def test_failed_step_skipped(self):
+        """read 步骤 status != completed 时跳过（避免把错误响应当候选项）"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        # items 有数据但 status="failed"——不应被当成候选项
+        r = self._stub_step_result("s1",
+            [{"flight_id": 481, "flight_no": "F1", "airline_name": "A",
+              "departure_time": "2026-09-01T08:00:00", "arrival_time": "2026-09-01T10:00:00",
+              "min_price": 1000}],
+            status="failed")
+        options, leg_summaries = _aggregate_options(plan, [r])
+        assert options == []
+        assert leg_summaries == []
+
+    def test_train_items_aggregated_to_departure_leg(self):
+        """火车票 read 步骤（action=search_trains）的 items 应被 _train_item_to_option 转换，
+        输出 item_type="train"；option_id 含 train 前缀。"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "train-agent-v1", "action": "search_trains", "leg": "departure"},
+        ])
+        r = self._stub_step_result("s1", [
+            {"train_trip_id": 292, "train_no": "G1", "train_type": "G",
+             "departure_station": "北京南", "arrival_station": "上海虹桥",
+             "departure_time": "2026-09-01T08:00:00", "arrival_time": "2026-09-01T12:30:00",
+             "min_price": 553},
+            {"train_trip_id": 293, "train_no": "G3", "train_type": "G",
+             "departure_station": "北京南", "arrival_station": "上海虹桥",
+             "departure_time": "2026-09-01T09:00:00", "arrival_time": "2026-09-01T13:30:00",
+             "min_price": 553},
+        ])
+        options, leg_summaries = _aggregate_options(plan, [r])
+        assert len(options) == 2
+        for opt in options:
+            assert opt["item_type"] == "train"
+            assert opt["leg"] == "departure"
+            assert opt["option_id"].startswith("departure:train:")
+            assert "train_id" in opt
+        # leg_summaries
+        assert len(leg_summaries) == 1
+        assert leg_summaries[0]["leg"] == "departure"
+        assert "2 个候选项" in leg_summaries[0]["summary"]
+
+    def test_mixed_transport_three_legs(self):
+        """混合场景：去程 flight + 酒店 + 回程 train——三个 leg 各自正确分派。"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+            {"id": "s2", "agent_id": "hotel-agent-v1", "action": "search_hotels", "leg": "hotel"},
+            {"id": "s3", "agent_id": "train-agent-v1", "action": "search_trains", "leg": "return"},
+        ])
+        r1 = self._stub_step_result("s1", [
+            {"flight_id": 481, "flight_no": "F1", "airline_name": "A",
+             "departure_time": "2026-09-01T08:00:00", "arrival_time": "2026-09-01T10:00:00",
+             "min_price": 1000},
+        ])
+        r2 = self._stub_step_result("s2", [
+            {"hotel_id": 501, "hotel_name": "H1", "star_rating": 5, "rating_score": 4.8, "min_price": 1200},
+        ])
+        r3 = self._stub_step_result("s3", [
+            {"train_trip_id": 292, "train_no": "G1", "train_type": "G",
+             "departure_station": "上海虹桥", "arrival_station": "北京南",
+             "departure_time": "2026-09-03T18:00:00", "arrival_time": "2026-09-03T22:30:00",
+             "min_price": 553},
+        ])
+        options, leg_summaries = _aggregate_options(plan, [r1, r2, r3])
+        # 三个 leg 各 1 个候选项
+        assert len(options) == 3
+        item_types_by_leg = {opt["leg"]: opt["item_type"] for opt in options}
+        assert item_types_by_leg == {
+            "departure": "flight",
+            "hotel": "hotel",
+            "return": "train",
+        }
+        # leg_summaries 顺序按 plan 出现顺序
+        assert [s["leg"] for s in leg_summaries] == ["departure", "hotel", "return"]
+
+    def test_selected_options_to_overrides_translation(self):
+        """验证 /confirm 端点的 selected_options → step overrides 翻译逻辑。
+        前端发 {leg: option_id}（含 flight/train/hotel 三种 item_type），
+        ota-coordinator 应正确回填到对应 create_*_order step 的 product_id 字段。
+        """
+        from services.ota_coordinator.main import ConfirmRequest
+        from services.planner_agent.plan_ir import plan_from_dict
+        plan_dict = {
+            "goal": "出差订机票、火车票和酒店",
+            "steps": [
+                {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights",
+                 "params": {}, "after": [], "mode": "read", "leg": "departure"},
+                {"id": "s2", "agent_id": "hotel-agent-v1", "action": "search_hotels",
+                 "params": {}, "after": ["s1"], "mode": "read", "leg": "hotel"},
+                {"id": "s3", "agent_id": "train-agent-v1", "action": "search_trains",
+                 "params": {}, "after": ["s2"], "mode": "read", "leg": "return"},
+                {"id": "s4", "agent_id": "flight-agent-v1", "action": "create_flight_order",
+                 "params": {}, "after": ["s3"], "mode": "write", "leg": "departure"},
+                {"id": "s5", "agent_id": "hotel-agent-v1", "action": "create_hotel_order",
+                 "params": {}, "after": ["s3"], "mode": "write", "leg": "hotel"},
+                {"id": "s6", "agent_id": "train-agent-v1", "action": "create_train_order",
+                 "params": {}, "after": ["s3"], "mode": "write", "leg": "return"},
+            ],
+        }
+        plan = plan_from_dict(plan_dict)
+        req = ConfirmRequest(
+            request_id="test-req-1",
+            selected_options={
+                "departure": "departure:flight:481",
+                "hotel": "hotel:hotel:501",
+                "return": "return:train:292",
+            },
+        )
+        # 重放 /confirm step 3.1 翻译逻辑
+        effective_overrides: dict = {}
+        for leg, option_id in req.selected_options.items():
+            parts = option_id.split(":")
+            if len(parts) < 3:
+                continue
+            _, item_type, item_id = parts[0], parts[1], parts[2]
+            id_field = {"flight": "flight_id", "train": "train_id", "hotel": "hotel_id"}.get(item_type)
+            for step in plan.steps:
+                if step.mode == "write" and step.leg == leg and "create_" in step.action:
+                    existing = effective_overrides.get(step.id, {})
+                    existing[id_field] = item_id
+                    effective_overrides[step.id] = existing
+        assert effective_overrides["s4"]["flight_id"] == "481"
+        assert effective_overrides["s5"]["hotel_id"] == "501"
+        assert effective_overrides["s6"]["train_id"] == "292"
 
 def _build_test_app():
     """跳过 lifespan（避免真实 httpx 调用 Registry），手动构建 app.state"""

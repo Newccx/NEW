@@ -2,10 +2,10 @@
   "schema_version": 1,
   "diagram_type": "sequence",
   "meta": {
-    "title": "Agent-Zs 查询问答执行链路",
+    "title": "Agent-Zs 查询问答全链路（多智能体 + RAG）",
     "output": "docs/agent-zs-query-sequence.html",
     "quality_profile": "showcase",
-    "viewBox": [1240, 1080]
+    "viewBox": [1440, 1180]
   },
   "participants": [
     { "id": "user", "type": "external", "label": "用户", "sublabel": "浏览器" },
@@ -15,89 +15,143 @@
     { "id": "orch", "type": "backend", "label": "编排器", "sublabel": "LangGraph" },
     { "id": "trip", "type": "backend", "label": "Trip Saga", "sublabel": "TripOrchestrator" },
     { "id": "perm", "type": "backend", "label": "权限快照", "sublabel": "ERP RBAC" },
-    { "id": "llm", "type": "external", "label": "大模型", "sublabel": "意图 / NL→SQL" },
+    { "id": "llm", "type": "external", "label": "大模型", "sublabel": "意图 / 生成" },
+    { "id": "kag", "type": "backend", "label": "Knowledge Agent", "sublabel": "RAG 主控" },
+    { "id": "ks", "type": "backend", "label": "Knowledge Service", "sublabel": "三级召回" },
+    { "id": "rerank", "type": "external", "label": "Rerank", "sublabel": "精排模型" },
+    { "id": "milvus", "type": "database", "label": "Milvus", "sublabel": "向量库" },
+    { "id": "faq", "type": "database", "label": "FAQ Cache", "sublabel": "Redis" },
+    { "id": "data", "type": "backend", "label": "Data Agent", "sublabel": "NL→SQL" },
+    { "id": "report", "type": "backend", "label": "Report Agent", "sublabel": "报表生成" },
+    { "id": "write", "type": "backend", "label": "Write Agent", "sublabel": "单据写入" },
+    { "id": "erp", "type": "external", "label": "WMS/ERP API", "sublabel": "外部业务系统" },
     { "id": "redis", "type": "database", "label": "会话上下文", "sublabel": "Redis" },
     { "id": "mysql", "type": "database", "label": "会话持久化", "sublabel": "MySQL" },
     { "id": "db", "type": "database", "label": "业务数据库", "sublabel": "ERP 数据" }
   ],
   "segments": [
-    { "from": 168, "to": 312, "label": "打开 · 鉴权" },
-    { "from": 328, "to": 462, "label": "编排 · 识别" },
-    { "from": 478, "to": 678, "label": "权限 · 查询" },
-    { "from": 694, "to": 848, "label": "回写 · 流式返回" },
-    { "from": 864, "to": 980, "label": "OTA 行程二次确认" }
+    { "from": 168, "to": 282, "label": "① 打开 · 鉴权" },
+    { "from": 298, "to": 422, "label": "② 编排 · 识别" },
+    { "from": 438, "to": 632, "label": "③ 路由到智能体" },
+    { "from": 648, "to": 884, "label": "④ 执行 · RAG/查询/写/报表" },
+    { "from": 900, "to": 1062, "label": "⑤ 回写 · 流式返回" }
   ],
   "messages": [
-    { "from": "user", "to": "web", "y": 190, "label": "打开界面", "variant": "default" },
-    { "from": "web", "to": "api", "y": 225, "label": "输入 query · GET /query/stream", "variant": "emphasis" },
-    { "from": "api", "to": "auth", "y": 260, "label": "校验 JWT + 限流", "variant": "security" },
-    { "from": "auth", "to": "api", "y": 295, "label": "身份通过", "variant": "return" },
+    { "from": "user", "to": "web", "y": 188, "label": "打开界面", "variant": "default" },
+    { "from": "web", "to": "api", "y": 220, "label": "输入 query · GET /query/stream", "variant": "emphasis" },
+    { "from": "api", "to": "auth", "y": 252, "label": "校验 JWT + 限流", "variant": "security" },
+    { "from": "auth", "to": "api", "y": 280, "label": "身份通过", "variant": "return" },
 
-    { "from": "api", "to": "orch", "y": 335, "label": "process() 启动编排", "variant": "emphasis", "note": "生成 trace_id 贯穿全链路" },
-    { "from": "orch", "to": "redis", "y": 365, "label": "加载会话历史 (session_memory)", "variant": "default" },
-    { "from": "orch", "to": "llm", "y": 398, "label": "能力识别 classify_capability", "variant": "default", "note": "前序：prompt_guard 注入防护 · security_check 节点" },
-    { "from": "llm", "to": "orch", "y": 432, "label": "capability = query", "variant": "return" },
+    { "from": "api", "to": "orch", "y": 305, "label": "process() 启动编排", "variant": "emphasis", "note": "生成 trace_id 贯穿全链路" },
+    { "from": "orch", "to": "redis", "y": 333, "label": "加载会话历史", "variant": "default" },
+    { "from": "orch", "to": "llm", "y": 362, "label": "能力识别 classify_capability", "variant": "default", "note": "前序：prompt_guard 注入防护 · security_check" },
+    { "from": "llm", "to": "orch", "y": 390, "label": "capability = query/write/report/knowledge...", "variant": "return" },
+    { "from": "orch", "to": "perm", "y": 418, "label": "读取实时权限快照", "variant": "default" },
 
-    { "from": "orch", "to": "perm", "y": 485, "label": "读取实时权限快照", "variant": "default" },
-    { "from": "perm", "to": "orch", "y": 520, "label": "角色 + 数据范围", "variant": "return" },
-    { "from": "orch", "to": "llm", "y": 558, "label": "NL→SQL 生成 (DataAgent)", "variant": "default" },
-    { "from": "llm", "to": "orch", "y": 593, "label": "SQL 语句", "variant": "return" },
-    { "from": "orch", "to": "db", "y": 628, "label": "执行 SQL 查询", "variant": "emphasis" },
-    { "from": "db", "to": "orch", "y": 663, "label": "查询结果行", "variant": "return" },
+    { "from": "perm", "to": "orch", "y": 450, "label": "角色 + 数据范围", "variant": "return" },
+    { "from": "orch", "to": "data", "y": 485, "label": "query → DataAgent", "variant": "emphasis" },
+    { "from": "orch", "to": "report", "y": 515, "label": "report → ReportAgent", "variant": "emphasis" },
+    { "from": "orch", "to": "write", "y": 545, "label": "create/update → WriteAgent", "variant": "emphasis" },
+    { "from": "orch", "to": "kag", "y": 575, "label": "knowledge → KnowledgeAgent", "variant": "emphasis" },
+    { "from": "orch", "to": "data", "y": 605, "label": "data_node（复用 context）", "variant": "dashed", "note": "复用上次查询结果：零数据库访问" },
 
-    { "from": "orch", "to": "redis", "y": 700, "label": "写助手消息 + 上下文 (Redis)", "variant": "dashed" },
-    { "from": "orch", "to": "mysql", "y": 735, "label": "save_message 持久化 (MySQL)", "variant": "dashed" },
-    { "from": "orch", "to": "api", "y": 770, "label": "result 结果", "variant": "return" },
-    { "from": "api", "to": "web", "y": 808, "label": "SSE 事件流 progress/token/result", "variant": "return" },
-    { "from": "web", "to": "user", "y": 842, "label": "渲染最终答案", "variant": "return" },
+    { "from": "data", "to": "llm", "y": 645, "label": "NL→SQL 生成", "variant": "default" },
+    { "from": "llm", "to": "data", "y": 678, "label": "SQL 语句", "variant": "return" },
+    { "from": "data", "to": "db", "y": 710, "label": "执行查询（受权限约束）", "variant": "emphasis" },
+    { "from": "db", "to": "data", "y": 740, "label": "数据行", "variant": "return" },
+    { "from": "data", "to": "redis", "y": 772, "label": "更新 last_result 上下文", "variant": "dashed" },
 
-    { "from": "user", "to": "web", "y": 882, "label": "OTA 行程：选择方案", "variant": "default" },
-    { "from": "web", "to": "orch", "y": 910, "label": "confirm=true + option_id", "variant": "emphasis" },
-    { "from": "orch", "to": "trip", "y": 938, "label": "advance(step_completed)", "variant": "default" },
-    { "from": "trip", "to": "mysql", "y": 965, "label": "更新 workflow_state + 审计", "variant": "return" }
+    { "from": "report", "to": "llm", "y": 810, "label": "报表定义（schema → LLM）", "variant": "default" },
+    { "from": "llm", "to": "report", "y": 838, "label": "报表 JSON 配置", "variant": "return" },
+    { "from": "report", "to": "db", "y": 866, "label": "执行报表 SQL", "variant": "emphasis" },
+
+    { "from": "write", "to": "llm", "y": 810, "label": "参数抽取（doc_type + 字段）", "variant": "default" },
+    { "from": "llm", "to": "write", "y": 838, "label": "结构化参数", "variant": "return" },
+    { "from": "write", "to": "perm", "y": 866, "label": "校验 ADD 权限码", "variant": "security" },
+    { "from": "write", "to": "erp", "y": 895, "label": "create_document（幂等）", "variant": "emphasis" },
+    { "from": "erp", "to": "write", "y": 923, "label": "单据编号", "variant": "return" },
+
+    { "from": "kag", "to": "ks", "y": 645, "label": "search(query, tenant_id)", "variant": "emphasis" },
+    { "from": "ks", "to": "faq", "y": 675, "label": "FAQ 精确召回", "variant": "default" },
+    { "from": "faq", "to": "ks", "y": 702, "label": "命中 FAQ", "variant": "return" },
+    { "from": "ks", "to": "llm", "y": 730, "label": "Embedding(query)", "variant": "default" },
+    { "from": "llm", "to": "ks", "y": 757, "label": "向量", "variant": "return" },
+    { "from": "ks", "to": "milvus", "y": 785, "label": "向量粗召回 · HNSW/COSINE", "variant": "emphasis" },
+    { "from": "milvus", "to": "ks", "y": 813, "label": "top_k*2 候选", "variant": "return" },
+    { "from": "ks", "to": "rerank", "y": 842, "label": "rerank(query, contents)", "variant": "default" },
+    { "from": "rerank", "to": "ks", "y": 869, "label": "精排分数", "variant": "return" },
+    { "from": "ks", "to": "kag", "y": 895, "label": "top_k + 溯源", "variant": "return" },
+    { "from": "kag", "to": "llm", "y": 925, "label": "RAG prompt 生成", "variant": "emphasis" },
+
+    { "from": "data", "to": "orch", "y": 950, "label": "查询结果", "variant": "return" },
+    { "from": "report", "to": "orch", "y": 950, "label": "报表定义 + 数据", "variant": "return" },
+    { "from": "write", "to": "orch", "y": 950, "label": "单据创建结果", "variant": "return" },
+    { "from": "kag", "to": "orch", "y": 980, "label": "RAG 答案", "variant": "return" },
+
+    { "from": "orch", "to": "redis", "y": 1008, "label": "写助手消息 + 上下文", "variant": "dashed" },
+    { "from": "orch", "to": "mysql", "y": 1035, "label": "save_message 持久化", "variant": "dashed" },
+    { "from": "orch", "to": "api", "y": 1058, "label": "result 结果", "variant": "return" },
+    { "from": "api", "to": "web", "y": 1080, "label": "SSE 事件流 progress/token/result", "variant": "return" },
+    { "from": "web", "to": "user", "y": 1110, "label": "渲染最终答案", "variant": "return" }
   ],
   "activations": [
-    { "participant": "web", "from": 218, "to": 850, "type": "frontend" },
-    { "participant": "api", "from": 225, "to": 815, "type": "backend" },
-    { "participant": "auth", "from": 255, "to": 300, "type": "security" },
-    { "participant": "orch", "from": 331, "to": 775, "type": "backend" },
-    { "participant": "orch", "from": 906, "to": 970, "type": "backend" },
-    { "participant": "perm", "from": 481, "to": 525, "type": "backend" },
-    { "participant": "llm", "from": 394, "to": 437, "type": "external" },
-    { "participant": "llm", "from": 554, "to": 598, "type": "external" },
-    { "participant": "redis", "from": 361, "to": 371, "type": "database" },
-    { "participant": "redis", "from": 696, "to": 706, "type": "database" },
-    { "participant": "mysql", "from": 731, "to": 741, "type": "database" },
-    { "participant": "mysql", "from": 961, "to": 971, "type": "database" },
-    { "participant": "db", "from": 624, "to": 668, "type": "database" },
-    { "participant": "trip", "from": 934, "to": 974, "type": "backend" }
+    { "participant": "web", "from": 218, "to": 1115, "type": "frontend" },
+    { "participant": "api", "from": 225, "to": 1085, "type": "backend" },
+    { "participant": "auth", "from": 247, "to": 285, "type": "security" },
+    { "participant": "orch", "from": 303, "to": 1062, "type": "backend" },
+    { "participant": "perm", "from": 415, "to": 455, "type": "backend" },
+    { "participant": "perm", "from": 862, "to": 870, "type": "security" },
+    { "participant": "llm", "from": 358, "to": 394, "type": "external" },
+    { "participant": "llm", "from": 641, "to": 682, "type": "external" },
+    { "participant": "llm", "from": 806, "to": 842, "type": "external" },
+    { "participant": "llm", "from": 806, "to": 842, "type": "external" },
+    { "participant": "llm", "from": 726, "to": 761, "type": "external" },
+    { "participant": "llm", "from": 921, "to": 929, "type": "external" },
+    { "participant": "data", "from": 481, "to": 953, "type": "backend" },
+    { "participant": "report", "from": 511, "to": 953, "type": "backend" },
+    { "participant": "write", "from": 541, "to": 953, "type": "backend" },
+    { "participant": "kag", "from": 571, "to": 983, "type": "backend" },
+    { "participant": "ks", "from": 641, "to": 899, "type": "backend" },
+    { "participant": "rerank", "from": 838, "to": 873, "type": "external" },
+    { "participant": "milvus", "from": 781, "to": 817, "type": "database" },
+    { "participant": "faq", "from": 671, "to": 706, "type": "database" },
+    { "participant": "db", "from": 706, "to": 744, "type": "database" },
+    { "participant": "db", "from": 862, "to": 866, "type": "database" },
+    { "participant": "redis", "from": 331, "to": 341, "type": "database" },
+    { "participant": "redis", "from": 768, "to": 778, "type": "database" },
+    { "participant": "redis", "from": 1004, "to": 1014, "type": "database" },
+    { "participant": "mysql", "from": 1031, "to": 1041, "type": "database" },
+    { "participant": "erp", "from": 891, "to": 927, "type": "external" }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "主链路",
+      "title": "四类智能体分工",
       "items": [
-        "用户 → 前端 SSE 流式 → 编排器 → 大模型 / 数据库 → 流式返回",
-        "return 消息比前向调用更弱，突出请求主方向",
-        "激活条标记每个参与者占用时长"
+        "DataAgent：NL→SQL 查 ERP 数据库，受数据权限约束",
+        "ReportAgent：模板优先 + LLM 兜底生成报表配置",
+        "WriteAgent：参数抽取 → RBAC 校验 → WMS/ERP API 幂等创建",
+        "KnowledgeAgent：RAG 主控，对接 Milvus + Rerank"
       ]
     },
     {
       "dot": "violet",
-      "title": "确定性优先 + 双存储",
+      "title": "RAG 三级检索",
       "items": [
-        "安全检查 / 意图路由 / 权限快照由确定性代码完成",
-        "LLM 只负责能力识别与 NL→SQL 生成",
-        "Redis 存上下文 · MySQL 存会话与消息（双重持久化）"
+        "L1 FAQ 精确召回：Redis 缓存 → MySQL faq_pairs/aliases",
+        "L2 向量粗召回：Embedding → Milvus HNSW/COSINE，filter 强制 tenant_id",
+        "L3 Rerank 精排：粗排 top_k*2 精排后取 top_k 并溯源",
+        "FAQ 命中走零 LLM 直回；否则注入 RAG prompt 生成"
       ]
     },
     {
       "dot": "amber",
-      "title": "OTA 行程二次确认",
+      "title": "确定性优先 + 双写持久化",
       "items": [
-        "前端选择方案 → confirm=true + option_id",
-        "TripOrchestrator Saga advance 推进 workflow_state",
-        "KEEP_SUCCESS 失败补偿策略，状态写入 MySQL"
+        "安全/意图路由/权限由确定性代码完成",
+        "LLM 只负责能力识别与生成",
+        "Redis 上下文 · MySQL 会话消息（双重持久化）",
+        "SSE 流式输出 progress / token / result 三类事件"
       ]
     }
   ]

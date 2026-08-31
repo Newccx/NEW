@@ -50,7 +50,19 @@ class OtaCapability:
 
 
 # 业务能力白名单（OTA 场景 4 个能力）
+#
+# ⚠️ 顺序敏感：route() 用首个匹配胜出。
+# book_trip 必须排在最前——它的关键词（出差/行程/trip/出行）是组合意图信号，
+# 比单产品关键词（机票/酒店）更强；否则「出差订机票和酒店」会被 book_flight
+# 抢先匹配，导致酒店/返程字段缺失。
 OTA_CAPABILITIES: list[OtaCapability] = [
+    OtaCapability(
+        capability_id="ota.book_trip",
+        description="订出差行程（机票+酒店+火车 组合）",
+        keywords=["出差", "行程", "trip", "出行"],
+        required_user_inputs=["from_city", "to_city", "depart_date", "return_date"],
+        planner_skill="book_trip",
+    ),
     OtaCapability(
         capability_id="ota.book_flight",
         description="订机票",
@@ -71,13 +83,6 @@ OTA_CAPABILITIES: list[OtaCapability] = [
         keywords=["酒店", "住宿", "hotel"],
         required_user_inputs=["city", "check_in", "check_out"],
         planner_skill="book_hotel",
-    ),
-    OtaCapability(
-        capability_id="ota.book_trip",
-        description="订出差行程（机票+酒店+火车 组合）",
-        keywords=["出差", "行程", "trip", "出行"],
-        required_user_inputs=["from_city", "to_city", "depart_date", "return_date"],
-        planner_skill="book_trip",
     ),
 ]
 
@@ -142,6 +147,22 @@ class UserInputExtractor:
     # 相对日期词 → 天数偏移（「明天」→ +1；按长词优先遍历，避免「大后天」被「后天」截胡）
     RELATIVE_DAY_OFFSET = {"大后天": 3, "后天": 2, "明天": 1, "今天": 0}
     WEEKDAY_CN = "一二三四五六日"  # 与 date.weekday() 对齐：0=周一 … 6=周日
+
+    # 交通方式关键词（用于 per-leg transport 抽取）
+    # 优先级：先看「火车/高铁/动车」→ train；再看「机票/航班/飞机」→ flight；都没有则按 capability 默认。
+    TRANSPORT_KEYWORDS = (
+        ("train", ["火车票", "高铁票", "动车票", "坐火车", "坐高铁", "乘高铁", "乘火车"]),
+        ("flight", ["机票", "航班", "飞机票", "坐飞机", "乘飞机", "飞来"]),
+    )
+    # 交通方式 → agent_id/action（用于 plan_generator stub）
+    TRANSPORT_AGENT_MAP = {
+        "flight": {"agent_id": "flight-agent-v1", "search_action": "search_flights",
+                   "create_action": "create_flight_order", "pay_action": "pay_flight_order",
+                   "from_key": "from_city", "to_key": "to_city"},
+        "train":  {"agent_id": "train-agent-v1",  "search_action": "search_trains",
+                   "create_action": "create_train_order", "pay_action": "pay_train_order",
+                   "from_key": "from_station", "to_key": "to_station"},
+    }
 
     @classmethod
     def _today(cls) -> date:
@@ -226,6 +247,44 @@ class UserInputExtractor:
             return date_str
 
     @classmethod
+    def _normalize_date_str(cls, raw: str) -> str:
+        """把用户输入的中文/简式日期归一化为 YYYY-MM-DD。
+
+        支持：
+        - 「9月1日」「9月1号」「9月1」 → 当年 ISO（无年份信息）
+        - 「09-01」「9-1」 → 当年 ISO
+        - 「2026-09-01」原样返回
+        - 无法解析时原样返回（让下游校验报错）
+        """
+        if not raw:
+            return raw
+        s = raw.strip()
+
+        # 1. ISO 已是 YYYY-MM-DD
+        if re.fullmatch(r"\d{4}-\d{1,2}-\d{1,2}", s):
+            return s
+
+        # 2. 中文 X月X日 / X月X号 / X月X
+        m = re.fullmatch(r"(\d{1,2})月(\d{1,2})[日号]?", s)
+        if m:
+            month, day = int(m.group(1)), int(m.group(2))
+            try:
+                return cls._today().replace(month=month, day=day).strftime("%Y-%m-%d")
+            except ValueError:
+                return s
+
+        # 3. 简式 X-X
+        m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", s)
+        if m:
+            month, day = int(m.group(1)), int(m.group(2))
+            try:
+                return cls._today().replace(month=month, day=day).strftime("%Y-%m-%d")
+            except ValueError:
+                return s
+
+        return s
+
+    @classmethod
     def _extract_city_codes(cls, text: str) -> list[str]:
         """按文本出现顺序返回三字城市码列表。
 
@@ -249,6 +308,81 @@ class UserInputExtractor:
 
         # 合并后按出现位置排序，只返回码
         return [code for _, code in sorted(matches)]
+
+    @classmethod
+    def _extract_per_leg_transport(cls, text: str) -> dict[str, str]:
+        """从口语化输入抽取去程/回程交通方式。
+
+        支持的口语化表达：
+        - 「去的时候坐飞机，回来坐高铁」 → {depart: "flight", return: "train"}
+        - 「去程机票、返程火车」       → {depart: "flight", return: "train"}
+        - 「订机票和火车票」            → {depart: "flight", return: "train"}（保守分配：去程机票、回程火车）
+        - 「订火车票和酒店」            → {depart: "train", return: "train"}（火车单程）
+        - 「订机票、火车票和酒店」      → {depart: "flight", return: "train"}（机票=去程、火车=返程）
+
+        抽取规则：
+        1. 先按 segment 关键字（去/去程/出发 + 返/回程/回来）拆上下文，
+           命中某 segment 才覆盖该 segment 的默认值；
+        2. 未命中的 segment 沿用全局默认值；
+        3. 全局默认值：先看到 train 关键字 → "train"；否则 "flight"。
+        """
+        lower = text.lower()
+
+        # 全局默认：文本里第一个出现的交通方式
+        global_default = "flight"
+        for kind, keywords in cls.TRANSPORT_KEYWORDS:
+            if any(kw in lower for kw in keywords):
+                global_default = kind
+                break
+
+        depart = global_default
+        ret = global_default
+
+        # segment 关键字（去程 / 回程）
+        # 注意：「去火车」会被「火车」撞上——因此 segment 必须严格定位（"去火车" 整段匹配）
+        # 用括号分组捕获，避免「去 X」误吞整段。
+        # 简化：直接用顺序匹配——按段切分文本：去程段 / 回程段 / 主体段。
+        # ① 回程段：从「回来」「回程」「返程」往后截断
+        ret_kw = re.search(r"(回来|回程|返程|回的时候)", text)
+        if ret_kw:
+            ret_segment = text[ret_kw.start():]
+            # 在 ret_segment 内查 transport 关键字（取首个命中）
+            for kind, keywords in cls.TRANSPORT_KEYWORDS:
+                if any(kw in ret_segment for kw in keywords):
+                    ret = kind
+                    break
+            else:
+                ret = global_default
+
+        # ② 去程段：「去的时候」/「去程」/「出发」（在 ret_kw 之前取）
+        head_end = ret_kw.start() if ret_kw else len(text)
+        head_segment = text[:head_end]
+        dep_kw = re.search(r"(去的时候|去程|出发|去坐|去乘|去搭)", head_segment)
+        if dep_kw:
+            dep_segment = head_segment[dep_kw.start():]
+            for kind, keywords in cls.TRANSPORT_KEYWORDS:
+                if any(kw in dep_segment for kw in keywords):
+                    depart = kind
+                    break
+            else:
+                depart = global_default
+
+        # ③ 同时出现 train+flight 但都没明确 segment 时，按口语习惯分配：
+        # 「机票和火车票」/「机票、火车票和酒店」 → 去程机票、回程火车
+        # 「火车票和机票」/「火车票、机票和酒店」 → 去程火车、回程机票
+        has_train = any(kw in lower for kw in cls.TRANSPORT_KEYWORDS[0][1])
+        has_flight = any(kw in lower for kw in cls.TRANSPORT_KEYWORDS[1][1])
+        if has_train and has_flight and dep_kw is None and ret_kw is None:
+            # 看出现顺序
+            train_pos = min((lower.find(kw) for kw in cls.TRANSPORT_KEYWORDS[0][1] if kw in lower), default=10**9)
+            flight_pos = min((lower.find(kw) for kw in cls.TRANSPORT_KEYWORDS[1][1] if kw in lower), default=10**9)
+            # 第一个出现的为去程
+            if flight_pos < train_pos:
+                depart, ret = "flight", "train"
+            else:
+                depart, ret = "train", "flight"
+
+        return {"depart_transport": depart, "return_transport": ret}
 
     @classmethod
     def extract(cls, capability: OtaCapability, user_text: str) -> dict[str, Any]:
@@ -294,7 +428,8 @@ class UserInputExtractor:
         # 日期抽取：先绝对日期（YYYY-MM-DD / MM-DD / X月X日），否则相对日期（明天/后天/下周一）
         date_matches = re.findall(r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}|\d{1,2}月\d{1,2}日?)", text)
         if date_matches:
-            dates = date_matches
+            # 归一化：中文「X月X日」/「X-X」 → YYYY-MM-DD（worker/TripSim 都要 ISO 格式）
+            dates = [cls._normalize_date_str(d) for d in date_matches]
         else:
             relative = cls._resolve_relative_date(text)
             dates = [relative.strftime("%Y-%m-%d")] if relative else []
@@ -326,6 +461,13 @@ class UserInputExtractor:
                 dates[1] if len(dates) >= 2
                 else cls._add_days(params.get("check_in") or _default_start, 1)
             )
+
+        # per-leg transport 抽取（仅对 book_trip / book_flight 生效）：
+        # plan_generator stub 会读这两个字段决定 search/create 调 flight-agent 还是 train-agent。
+        if capability.capability_id in ("ota.book_trip", "ota.book_flight"):
+            transports = cls._extract_per_leg_transport(text)
+            params["depart_transport"] = transports["depart_transport"]
+            params["return_transport"] = transports["return_transport"]
 
         return params
 

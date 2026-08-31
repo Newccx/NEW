@@ -529,6 +529,96 @@ async def index():
         }
         .ota-option input[type="radio"] {
             accent-color: var(--blue);
+        }
+        /* ── per-leg 分组（机票/火车/酒店 各自独立卡片）── */
+        .ota-leg-section {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 12px 14px;
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            background: #fff;
+            margin-bottom: 10px;
+        }
+        .ota-leg-section .ota-leg-header {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            color: var(--text);
+            font-size: 14px;
+            font-weight: 700;
+            line-height: 1.5;
+        }
+        .ota-leg-section .ota-leg-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 10px;
+            font-size: 18px;
+            flex: 0 0 auto;
+        }
+        .ota-leg-section[data-item-type="flight"] .ota-leg-icon { background: rgba(47, 102, 246, 0.12); color: #2f66f6; }
+        .ota-leg-section[data-item-type="train"]  .ota-leg-icon { background: rgba(229, 90, 78, 0.14);  color: #e55a4e; }
+        .ota-leg-section[data-item-type="hotel"]  .ota-leg-icon { background: rgba(34, 158, 110, 0.14); color: #229e6e; }
+        .ota-leg-section[data-item-type="flight"] { border-left: 3px solid #2f66f6; }
+        .ota-leg-section[data-item-type="train"]  { border-left: 3px solid #e55a4e; }
+        .ota-leg-section[data-item-type="hotel"]  { border-left: 3px solid #229e6e; }
+        .ota-leg-section .ota-leg-count {
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 500;
+            margin-left: auto;
+        }
+        .ota-leg-section .ota-leg-empty {
+            color: var(--muted);
+            font-size: 12px;
+            padding: 4px 0;
+        }
+        .ota-leg-section .ota-options {
+            margin: 0;
+        }
+        /* option 内 icon + 详细字段网格 */
+        .ota-option .ota-opt-icon {
+            flex: 0 0 auto;
+            width: 28px;
+            height: 28px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 8px;
+            font-size: 16px;
+        }
+        .ota-option .ota-opt-icon.flight { background: rgba(47, 102, 246, 0.12); color: #2f66f6; }
+        .ota-option .ota-opt-icon.train  { background: rgba(229, 90, 78, 0.14);  color: #e55a4e; }
+        .ota-option .ota-opt-icon.hotel  { background: rgba(34, 158, 110, 0.14); color: #229e6e; }
+        .ota-option .ota-opt-body {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .ota-option .ota-opt-line1 {
+            color: var(--text);
+            font-size: 13px;
+            font-weight: 600;
+            line-height: 1.5;
+        }
+        .ota-option .ota-opt-line2 {
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.4;
+        }
+        .ota-option .ota-opt-price {
+            flex: 0 0 auto;
+            color: #d35400;
+            font-size: 14px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
             width: 16px;
             height: 16px;
             flex: 0 0 auto;
@@ -1056,9 +1146,9 @@ async def index():
             return html;
         }
         function formatOtaConfirm(data) {
-            // OTA \u884c\u7a0b\u786e\u8ba4\u5361\u7247\uff1a\u6e32\u67d3 plan \u6b65\u9aa4\u5217\u8868\uff08\u6298\u53e0\uff09+ option \u5355\u9009\u5361\u7247
-            // + \u786e\u8ba4/\u53d6\u6d88\u6309\u94ae\uff1b\u70b9\u51fb\u786e\u8ba4\u628a request_id + capability + \u9009\u4e2d option_id
-            // \u5199\u5165 window._pendingConfirm\uff0c\u7531 send() \u62fc\u5230\u4e0b\u4e00\u6b21 /query/stream \u8bf7\u6c42\u4e0a\u3002
+            // OTA \u884c\u7a0b\u786e\u8ba4\u5361\u7247\uff1a\u6e32\u67d3 per-leg \u5206\u7ec4\uff08\u673a\u7968/\u706b\u8f66/\u9152\u5e97\u5404\u81ea\u72ec\u7acb\u5361\u7247\uff09
+            // + \u6bcf\u7ec4\u5185\u5355\u9009 + \u8be6\u60c5\u5b57\u6bb5 + \u786e\u8ba4/\u53d6\u6d88\u6309\u94ae\uff1b
+            // \u9009\u4e2d\u540e\u628a {leg: option_id} \u591a\u952e\u7ed3\u6784\u5199\u5230 window._pendingConfirm\u3002
             const plan = (data && data.data && data.data.plan) || {};
             const options = (data && data.data && data.data.options) || [];
             const legs = (data && data.data && data.data.leg_summaries) || [];
@@ -1066,13 +1156,37 @@ async def index():
             const capability = data && data.capability || 'book_trip';
             const msg = (data && data.message) || '\u5df2\u751f\u6210\u884c\u7a0b\u65b9\u6848\uff0c\u8bf7\u9009\u62e9\u540e\u786e\u8ba4';
 
-            // \u628a\u53ef\u9009\u9879\u5199\u8fdb\u5168\u5c40\uff0c\u4f9b send() \u53d6\u7528\uff08display_index 1-based\uff09
-            window._lastPresentedOptions = options.map((opt, idx) => ({
-                display_index: idx + 1,
-                option_id: opt.option_id || opt.id || '',
-                leg: opt.leg || '',
-                summary: opt.summary || opt.title || '',
-            }));
+            // leg \u987a\u5e8f\uff1a\u5148\u6309 leg_summaries \u51fa\u73b0\u7684\u987a\u5e8f\uff08plan \u91cc\u7684\u4f9d\u8d56\u987a\u5e8f\uff09\uff0c\u4fdd\u8bc1 UI \u8ddf plan \u4e00\u81f4
+            const legOrder = legs.map(l => l.leg).filter(Boolean);
+            // options \u6309 leg \u5206\u7ec4\uff1a\u4fdd\u7559 legOrder \u987a\u5e8f + \u672a\u5728 leg_summaries \u51fa\u73b0\u7684 leg \u515c\u5e95
+            const grouped = {};
+            options.forEach((opt) => {
+                const k = opt.leg || 'misc';
+                if (!grouped[k]) grouped[k] = [];
+                grouped[k].push(opt);
+            });
+            Object.keys(grouped).forEach(k => {
+                if (!legOrder.includes(k)) legOrder.push(k);
+            });
+
+            // \u628a\u53ef\u9009\u9879\u5199\u8fdb\u5168\u5c40\uff0c\u4f9b send() \u53d6\u7528\uff08display_index 1-based\uff0c\u6309 leg \u5185\u7f16\u53f7\uff09
+            window._lastPresentedOptions = [];
+            legOrder.forEach((legName) => {
+                (grouped[legName] || []).forEach((opt, idx) => {
+                    window._lastPresentedOptions.push({
+                        display_index: idx + 1,
+                        option_id: opt.option_id || opt.id || '',
+                        leg: opt.leg || legName,
+                        item_type: opt.item_type || '',
+                        summary: opt.summary || opt.title || '',
+                    });
+                });
+            });
+
+            // leg \u4e2d\u6587\u6807\u7b7e + \u56fe\u6807
+            const LEG_LABEL = { departure: '\u53bb\u7a0b', hotel: '\u9152\u5e97', return: '\u56de\u7a0b', misc: '\u5176\u4ed6' };
+            const LEG_ICON  = { departure: '\u2708',  return: '\u2708',  hotel: '\ud83c\udfe8', misc: '\u2726' };
+            const ITEM_ICON = { flight: '\u2708', train: '\ud83d\ude84', hotel: '\ud83c\udfe8' };
 
             // \u884c\u7a0b\u6982\u89c8\uff1a\u6bcf\u6bb5\u4e00\u884c\uff08\u822a\u73ed/\u8f66\u6b21/\u9152\u5e97\u7b80\u8ff0\uff09
             const legsHtml = legs.length
@@ -1085,23 +1199,84 @@ async def index():
                 ? '<details class="ota-plan-details"><summary>\u884c\u7a0b\u6b65\u9aa4\uff08' + planSteps.length + '\uff09</summary><ol>' + planSteps.map(s => '<li>' + escapeHtml(s.title || s.name || JSON.stringify(s)) + '</li>').join('') + '</ol></details>'
                 : '';
 
-            // option \u5361\u7247\uff1a\u6bcf\u4e2a\u53ef\u9009\u9879\u4e00\u884c + \u5355\u9009 radio + \u6587\u6848\u6458\u8981
-            const optionsHtml = options.map((opt, idx) => {
-                const oid = escapeHtml(opt.option_id || opt.id || '');
-                const radioId = 'ota-opt-' + idx;
-                const summary = escapeHtml(opt.summary || opt.title || '');
-                const legLabel = opt.leg ? ' <span class="ota-opt-leg">[' + escapeHtml(opt.leg) + ']</span>' : '';
-                return '<label class="ota-option" for="' + radioId + '"><input type="radio" id="' + radioId + '" name="ota-option" value="' + oid + '"><span class="ota-opt-idx">' + (idx + 1) + '.</span>' + legLabel + '<span class="ota-opt-summary">' + summary + '</span></label>';
+            // per-leg \u5206\u7ec4\u6e32\u67d3\uff1a\u6bcf\u4e2a leg \u4e00\u4e2a section\uff0c\u542b icon + \u8be6\u7ec6\u5b57\u6bb5
+            const sectionsHtml = legOrder.map((legName) => {
+                const opts = grouped[legName] || [];
+                // \u53d6\u8be5 leg \u7b2c\u4e00\u4e2a option \u7684 item_type \u51b3\u5b9a\u4e3b\u9898\u8272\uff08\u540c\u4e00 leg \u591a transport \u7684\u60c5\u5f62\u4e0d\u5e38\u89c1\uff09
+                const itemType = (opts[0] && opts[0].item_type) || (
+                    legName === 'hotel' ? 'hotel'
+                    : (opts[0] && opts[0].train_id ? 'train' : 'flight')
+                );
+                const icon = LEG_ICON[legName] || '\u2726';
+                const legTitle = LEG_LABEL[legName] || legName;
+                const radioGroupName = 'ota-option-' + legName;
+                if (!opts.length) {
+                    return (
+                        '<section class="ota-leg-section" data-leg="' + escapeHtml(legName) + '" data-item-type="' + escapeHtml(itemType) + '">' +
+                            '<header class="ota-leg-header">' +
+                                '<span class="ota-leg-icon">' + icon + '</span>' +
+                                '<span class="ota-leg-title">' + escapeHtml(legTitle) + '</span>' +
+                                '<span class="ota-leg-count">\u6682\u65e0\u53ef\u9009\u65b9\u6848</span>' +
+                            '</header>' +
+                            '<div class="ota-leg-empty">\u8be5\u6bb5\u6682\u672a\u8fd4\u56de\u5019\u9009\u9879\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u6216\u4fee\u6539\u6761\u4ef6\u3002</div>' +
+                        '</section>'
+                    );
+                }
+                const optsHtml = opts.map((opt, idx) => {
+                    const oid = escapeHtml(opt.option_id || opt.id || '');
+                    const radioId = 'ota-opt-' + legName + '-' + idx;
+                    const summary = escapeHtml(opt.summary || opt.title || '');
+                    const itIcon = ITEM_ICON[itemType] || '\u2726';
+                    // \u8be6\u7ec6\u5b57\u6bb5\uff08line2\uff1a\u65f6\u95f4/\u8f66\u7ad9/\u8bc4\u5206\u7b49\uff0c\u4ece raw \u62bd\uff09
+                    const raw = opt.raw || {};
+                    let detail = '';
+                    if (itemType === 'flight') {
+                        const dep = (raw.departure_time || '').split('T')[1] || '';
+                        const arr = (raw.arrival_time || '').split('T')[1] || '';
+                        const route = (raw.origin || '') + ' \u2192 ' + (raw.destination || '');
+                        detail = [route, dep && arr ? (dep + ' - ' + arr) : '', raw.aircraft_type || raw.cabin || ''].filter(Boolean).join(' \u00b7 ');
+                    } else if (itemType === 'train') {
+                        const dep = (raw.departure_time || '').split('T')[1] || '';
+                        const arr = (raw.arrival_time || '').split('T')[1] || '';
+                        const route = (raw.departure_station || '') + ' \u2192 ' + (raw.arrival_station || '');
+                        const dur = raw.duration_minutes ? (Math.round(raw.duration_minutes / 60 * 10) / 10) + 'h' : '';
+                        detail = [route, dep && arr ? (dep + ' - ' + arr) : '', dur].filter(Boolean).join(' \u00b7 ');
+                    } else if (itemType === 'hotel') {
+                        detail = [raw.address || raw.district || '', raw.star_rating ? (raw.star_rating + '\u2605') : '', raw.rating_score ? ('\u8bc4\u5206 ' + raw.rating_score) : ''].filter(Boolean).join(' \u00b7 ');
+                    }
+                    const price = opt.price != null ? '\u00a5' + escapeHtml(String(opt.price)) : '';
+                    return (
+                        '<label class="ota-option" for="' + radioId + '" data-item-type="' + escapeHtml(itemType) + '">' +
+                            '<input type="radio" id="' + radioId + '" name="' + radioGroupName + '" value="' + oid + '" data-leg="' + escapeHtml(legName) + '">' +
+                            '<span class="ota-opt-icon ' + escapeHtml(itemType) + '">' + itIcon + '</span>' +
+                            '<span class="ota-opt-body">' +
+                                '<span class="ota-opt-line1">' + summary + '</span>' +
+                                (detail ? '<span class="ota-opt-line2">' + escapeHtml(detail) + '</span>' : '') +
+                            '</span>' +
+                            (price ? '<span class="ota-opt-price">' + price + '</span>' : '') +
+                        '</label>'
+                    );
+                }).join('');
+                return (
+                    '<section class="ota-leg-section" data-leg="' + escapeHtml(legName) + '" data-item-type="' + escapeHtml(itemType) + '">' +
+                        '<header class="ota-leg-header">' +
+                            '<span class="ota-leg-icon">' + icon + '</span>' +
+                            '<span class="ota-leg-title">' + escapeHtml(legTitle) + '\u65b9\u6848</span>' +
+                            '<span class="ota-leg-count">' + opts.length + ' \u4e2a\u5019\u9009\u9879</span>' +
+                        '</header>' +
+                        '<div class="ota-options">' + optsHtml + '</div>' +
+                    '</section>'
+                );
             }).join('');
 
-            // \u6309\u94ae\uff1a\u70b9\u51fb\u786e\u8ba4\u65f6\u628a request_id/capability/option_id \u5199\u5230 window._pendingConfirm
+            // \u6309\u94ae\uff1a\u70b9\u51fb\u786e\u8ba4\u65f6\u628a {leg: option_id} \u591a\u952e\u7ed3\u6784 + request_id + capability \u5199\u5230 window._pendingConfirm
             const attr = escapeHtml(JSON.stringify({ request_id: requestId, capability: capability }));
             const html = (
                 '<div class="ota-confirm">' +
                     '<div class="ota-confirm-msg">' + escapeHtml(msg) + '</div>' +
                     legsHtml +
                     planDetails +
-                    (options.length ? '<div class="ota-options">' + optionsHtml + '</div>' : '<div class="ota-empty">\u65e0\u53ef\u9009\u65b9\u6848</div>') +
+                    (legOrder.length ? sectionsHtml : '<div class="ota-empty">\u65e0\u53ef\u9009\u65b9\u6848</div>') +
                     '<div class="ota-confirm-actions">' +
                         '<button class="send-btn" type="button" data-ota-confirm="' + attr + '" onclick="confirmOtaTrip(this)">\u786e\u8ba4\u5e76\u4e0b\u5355</button>' +
                         '<button class="task-tab" type="button" data-ota-cancel="1" onclick="cancelOtaTrip(this)">\u53d6\u6d88</button>' +
@@ -1111,23 +1286,30 @@ async def index():
             return html;
         }
         async function confirmOtaTrip(btn) {
-            // \u7528\u6237\u5728\u786e\u8ba4\u5361\u7247\u4e0a\u70b9\u300c\u786e\u8ba4\u5e76\u4e0b\u5355\u300d\uff1a\u6293 request_id + capability + \u9009\u4e2d option_id
-            // \u5199\u5165 window._pendingConfirm\uff0csend() \u53d1\u8d77\u4e0b\u4e00\u8f6e\u8bf7\u6c42\u65f6\u62fc\u5230 URL
+            // \u7528\u6237\u5728\u786e\u8ba4\u5361\u7247\u4e0a\u70b9\u300c\u786e\u8ba4\u5e76\u4e0b\u5355\u300d\uff1a\u6293 request_id + capability + \u591a\u4e2a leg \u7684 option_id
+            // \uff08\u6bcf\u4e2a leg \u5404\u81ea\u4e00\u7ec4\u5355\u9009\uff09\uff0c\u7ec4\u88c5 selected_options = {leg: option_id} \u5199\u5165 window._pendingConfirm\u3002
             const meta = JSON.parse(btn.dataset.otaConfirm || '{}');
             const box = btn.closest('.ota-confirm');
-            const checked = box && box.querySelector('input[name="ota-option"]:checked');
-            const selectedOptionId = checked ? checked.value : '';
+            // \u6536\u96c6\u6bcf\u4e2a leg \u7684\u9009\u4e2d radio\uff1aname="ota-option-{leg}"
+            const selectedOptions = {};
+            if (box) {
+                box.querySelectorAll('input[type="radio"]:checked').forEach((r) => {
+                    const leg = r.getAttribute('data-leg');
+                    if (leg && r.value) selectedOptions[leg] = r.value;
+                });
+            }
             window._pendingConfirm = {
                 request_id: meta.request_id || '',
                 capability: meta.capability || '',
-                option_id: selectedOptionId,
+                selected_options: selectedOptions,
             };
             // \u5199\u5165\u8f93\u5165\u6846\u89e6\u53d1 send()\uff1b\u5360\u4f4d\u6587\u6848\u8ba9\u7528\u6237\u80fd\u770b\u5230\u300c\u786e\u8ba4\u4e2d\u300d
             const input = document.getElementById('input');
             if (input) {
-                input.value = selectedOptionId
-                    ? '\u5df2\u9009\u65b9\u6848 ' + selectedOptionId + '\uff0c\u8bf7\u786e\u8ba4\u4e0b\u5355'
-                    : '\u8bf7\u6309\u9ed8\u8ba4\u65b9\u6848\u786e\u8ba4\u4e0b\u5355';
+                const legCount = Object.keys(selectedOptions).length;
+                input.value = legCount > 0
+                    ? '\u5df2\u9009 ' + legCount + ' \u6bb5\u884c\u7a0b\u65b9\u6848\uff0c\u8bf7\u786e\u8ba4\u4e0b\u5355'
+                    : '\u8bf7\u81f3\u5c11\u9009\u4e00\u6bb5\u884c\u7a0b\u65b9\u6848';
             }
             if (typeof send === 'function') send();
         }
@@ -1418,15 +1600,18 @@ async def index():
         async function send() {
             const q = input.value.trim();
             if (!q) return;
-            // 阶段 2 OTA 行程确认：用户点确认卡片后会把 request_id/capability/option_id
-            // 写到 window._pendingConfirm；本次 send() 把它们拼到 URL 后立即清空
+            // 阶段 2 OTA 行程确认：用户点确认卡片后会把 request_id/capability/selected_options
+            // （{leg: option_id} 多键）写到 window._pendingConfirm；本次 send() 把它们拼到 URL 后立即清空
             // （一次性，避免与正常聊天混淆）
             const pendingConfirm = window._pendingConfirm || null;
             window._pendingConfirm = null;
             const confirmFlag = pendingConfirm ? 'true' : 'false';
             const confirmRequestId = pendingConfirm && pendingConfirm.request_id ? pendingConfirm.request_id : '';
             const confirmCapability = pendingConfirm && pendingConfirm.capability ? pendingConfirm.capability : '';
-            const confirmOptionId = pendingConfirm && pendingConfirm.option_id ? pendingConfirm.option_id : '';
+            // 多个 leg 选中：JSON 序列化为 URL 参数（后端透传 _pendingConfirm.selected_options 即可）
+            const selectedOptionsStr = pendingConfirm && pendingConfirm.selected_options
+                ? encodeURIComponent(JSON.stringify(pendingConfirm.selected_options))
+                : '';
             const intent = window._quickIntent || '';
             window._quickIntent = '';
             if (!activeSessionId) {
@@ -1444,7 +1629,7 @@ async def index():
             sendBtn.disabled = true;
             setThinking(text.thinking);
             try {
-                const url = API_QUERY_STREAM + '?question=' + encodeURIComponent(q) + '&session_id=' + encodeURIComponent(activeSessionId) + '&intent=' + encodeURIComponent(intent) + '&confirm=' + encodeURIComponent(confirmFlag) + '&request_id=' + encodeURIComponent(confirmRequestId) + '&capability=' + encodeURIComponent(confirmCapability) + '&option_id=' + encodeURIComponent(confirmOptionId);
+                const url = API_QUERY_STREAM + '?question=' + encodeURIComponent(q) + '&session_id=' + encodeURIComponent(activeSessionId) + '&intent=' + encodeURIComponent(intent) + '&confirm=' + encodeURIComponent(confirmFlag) + '&request_id=' + encodeURIComponent(confirmRequestId) + '&capability=' + encodeURIComponent(confirmCapability) + '&selected_options=' + selectedOptionsStr;
                 const res = await fetch(url, { headers: authHeaders() });
                 if (!res.ok || !res.body) throw new Error('\u6d41\u5f0f\u8bf7\u6c42\u5931\u8d25\uff1a' + res.status);
                 const reader = res.body.getReader();

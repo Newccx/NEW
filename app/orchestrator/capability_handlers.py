@@ -158,6 +158,7 @@ async def handle_ota_trip(
     confirm: bool = False,
     request_id: str = "",
     selected_option_ids: list[str] | None = None,
+    selected_options: dict[str, str] | None = None,
     progress_callback=None,
 ) -> CapabilityResult:
     """OTA 行程两阶段处理：plan 生成方案 → confirm 用户确认后真下单。
@@ -166,7 +167,7 @@ async def handle_ota_trip(
     - confirm=False + 无 request_id → 第一阶段：调 ota_coordinator_client.plan()
       返回 waiting_confirm 结果（前端据此渲染 option 卡片）
     - confirm=True + 有 request_id → 第二阶段：调 ota_coordinator_client.confirm()
-      把 selected_option_ids 一起回传，ota-coordinator 真正出票/预订
+      把 selected_options（按 leg 分组）一起回传，ota-coordinator 真正出票/预订
 
     Args:
         request: 能力请求（含 capability 字段，标识 book_flight/book_train/book_hotel/book_trip）
@@ -174,7 +175,8 @@ async def handle_ota_trip(
         trace_id: 链路追踪 ID（X-Trace-Id header）
         confirm: 是否为第二阶段确认调用
         request_id: 第一阶段返回的待确认 ID（confirm=True 时必传）
-        selected_option_ids: 用户在前端选中的 option_id 列表
+        selected_option_ids: 用户在前端选中的 option_id 列表（旧路径，向后兼容）
+        selected_options: 用户在前端按 leg 分组选中的 option dict（新路径，per-leg）
         progress_callback: 可选 SSE 进度回调；第一阶段会推送 need_confirm 事件
     """
     # 第二阶段：用户已在前端选定方案，确认下单
@@ -192,6 +194,7 @@ async def handle_ota_trip(
             user_id=user_id,
             trace_id=trace_id,
             selected_option_ids=selected_option_ids or [],
+            selected_options=selected_options or {},
             progress_callback=progress_callback,
         )
         # ── 阶段 4：Saga 集成 ──
