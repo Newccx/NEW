@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Agent-Zs 查询问答执行链路",
+    "output": "docs/agent-zs-query-sequence.html",
+    "quality_profile": "showcase",
+    "viewBox": [1240, 1080]
+  },
+  "participants": [
+    { "id": "user", "type": "external", "label": "用户", "sublabel": "浏览器" },
+    { "id": "web", "type": "frontend", "label": "前端界面", "sublabel": "聊天 UI / SSE" },
+    { "id": "api", "type": "backend", "label": "查询路由", "sublabel": "FastAPI /query/stream" },
+    { "id": "auth", "type": "security", "label": "认证鉴权", "sublabel": "JWT · 限流" },
+    { "id": "orch", "type": "backend", "label": "编排器", "sublabel": "LangGraph" },
+    { "id": "trip", "type": "backend", "label": "Trip Saga", "sublabel": "TripOrchestrator" },
+    { "id": "perm", "type": "backend", "label": "权限快照", "sublabel": "ERP RBAC" },
+    { "id": "llm", "type": "external", "label": "大模型", "sublabel": "意图 / NL→SQL" },
+    { "id": "redis", "type": "database", "label": "会话上下文", "sublabel": "Redis" },
+    { "id": "mysql", "type": "database", "label": "会话持久化", "sublabel": "MySQL" },
+    { "id": "db", "type": "database", "label": "业务数据库", "sublabel": "ERP 数据" }
+  ],
+  "segments": [
+    { "from": 168, "to": 312, "label": "打开 · 鉴权" },
+    { "from": 328, "to": 462, "label": "编排 · 识别" },
+    { "from": 478, "to": 678, "label": "权限 · 查询" },
+    { "from": 694, "to": 848, "label": "回写 · 流式返回" },
+    { "from": 864, "to": 980, "label": "OTA 行程二次确认" }
+  ],
+  "messages": [
+    { "from": "user", "to": "web", "y": 190, "label": "打开界面", "variant": "default" },
+    { "from": "web", "to": "api", "y": 225, "label": "输入 query · GET /query/stream", "variant": "emphasis" },
+    { "from": "api", "to": "auth", "y": 260, "label": "校验 JWT + 限流", "variant": "security" },
+    { "from": "auth", "to": "api", "y": 295, "label": "身份通过", "variant": "return" },
+
+    { "from": "api", "to": "orch", "y": 335, "label": "process() 启动编排", "variant": "emphasis", "note": "生成 trace_id 贯穿全链路" },
+    { "from": "orch", "to": "redis", "y": 365, "label": "加载会话历史 (session_memory)", "variant": "default" },
+    { "from": "orch", "to": "llm", "y": 398, "label": "能力识别 classify_capability", "variant": "default", "note": "前序：prompt_guard 注入防护 · security_check 节点" },
+    { "from": "llm", "to": "orch", "y": 432, "label": "capability = query", "variant": "return" },
+
+    { "from": "orch", "to": "perm", "y": 485, "label": "读取实时权限快照", "variant": "default" },
+    { "from": "perm", "to": "orch", "y": 520, "label": "角色 + 数据范围", "variant": "return" },
+    { "from": "orch", "to": "llm", "y": 558, "label": "NL→SQL 生成 (DataAgent)", "variant": "default" },
+    { "from": "llm", "to": "orch", "y": 593, "label": "SQL 语句", "variant": "return" },
+    { "from": "orch", "to": "db", "y": 628, "label": "执行 SQL 查询", "variant": "emphasis" },
+    { "from": "db", "to": "orch", "y": 663, "label": "查询结果行", "variant": "return" },
+
+    { "from": "orch", "to": "redis", "y": 700, "label": "写助手消息 + 上下文 (Redis)", "variant": "dashed" },
+    { "from": "orch", "to": "mysql", "y": 735, "label": "save_message 持久化 (MySQL)", "variant": "dashed" },
+    { "from": "orch", "to": "api", "y": 770, "label": "result 结果", "variant": "return" },
+    { "from": "api", "to": "web", "y": 808, "label": "SSE 事件流 progress/token/result", "variant": "return" },
+    { "from": "web", "to": "user", "y": 842, "label": "渲染最终答案", "variant": "return" },
+
+    { "from": "user", "to": "web", "y": 882, "label": "OTA 行程：选择方案", "variant": "default" },
+    { "from": "web", "to": "orch", "y": 910, "label": "confirm=true + option_id", "variant": "emphasis" },
+    { "from": "orch", "to": "trip", "y": 938, "label": "advance(step_completed)", "variant": "default" },
+    { "from": "trip", "to": "mysql", "y": 965, "label": "更新 workflow_state + 审计", "variant": "return" }
+  ],
+  "activations": [
+    { "participant": "web", "from": 218, "to": 850, "type": "frontend" },
+    { "participant": "api", "from": 225, "to": 815, "type": "backend" },
+    { "participant": "auth", "from": 255, "to": 300, "type": "security" },
+    { "participant": "orch", "from": 331, "to": 775, "type": "backend" },
+    { "participant": "orch", "from": 906, "to": 970, "type": "backend" },
+    { "participant": "perm", "from": 481, "to": 525, "type": "backend" },
+    { "participant": "llm", "from": 394, "to": 437, "type": "external" },
+    { "participant": "llm", "from": 554, "to": 598, "type": "external" },
+    { "participant": "redis", "from": 361, "to": 371, "type": "database" },
+    { "participant": "redis", "from": 696, "to": 706, "type": "database" },
+    { "participant": "mysql", "from": 731, "to": 741, "type": "database" },
+    { "participant": "mysql", "from": 961, "to": 971, "type": "database" },
+    { "participant": "db", "from": 624, "to": 668, "type": "database" },
+    { "participant": "trip", "from": 934, "to": 974, "type": "backend" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "主链路",
+      "items": [
+        "用户 → 前端 SSE 流式 → 编排器 → 大模型 / 数据库 → 流式返回",
+        "return 消息比前向调用更弱，突出请求主方向",
+        "激活条标记每个参与者占用时长"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "确定性优先 + 双存储",
+      "items": [
+        "安全检查 / 意图路由 / 权限快照由确定性代码完成",
+        "LLM 只负责能力识别与 NL→SQL 生成",
+        "Redis 存上下文 · MySQL 存会话与消息（双重持久化）"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "OTA 行程二次确认",
+      "items": [
+        "前端选择方案 → confirm=true + option_id",
+        "TripOrchestrator Saga advance 推进 workflow_state",
+        "KEEP_SUCCESS 失败补偿策略，状态写入 MySQL"
+      ]
+    }
+  ]
+}

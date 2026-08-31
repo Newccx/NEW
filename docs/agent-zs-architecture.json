@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Agent-Zs 系统架构",
+    "quality_profile": "showcase",
+    "viewBox": [1320, 720]
+  },
+  "components": [
+    { "id": "users", "type": "frontend", "label": "前端用户", "sublabel": "浏览器 · 内嵌 HTML 单页", "pos": [40, 290], "size": [150, 62] },
+    { "id": "agent-zs", "type": "backend", "label": "agent-zs 主服务", "sublabel": "FastAPI :8000 · ERP 自然语言操作层", "tag": "LangGraph 编排", "brand": "fastapi", "pos": [260, 275], "size": [230, 92] },
+    { "id": "llm", "type": "external", "label": "LLM 大模型", "sublabel": "DeepSeek / Anthropic", "brand": "deepseek", "pos": [280, 50], "size": [180, 62] },
+    { "id": "embedding", "type": "external", "label": "Embedding / Rerank", "sublabel": "bge-m3 向量化与精排", "pos": [540, 50], "size": [180, 62] },
+    { "id": "qweather", "type": "external", "label": "和风天气", "sublabel": "QWeather API", "pos": [40, 50], "size": [150, 62] },
+    { "id": "mysql", "type": "database", "label": "MySQL", "sublabel": "wms ERP · 178 表", "brand": "mysql", "pos": [250, 450], "size": [150, 62] },
+    { "id": "redis", "type": "database", "label": "Redis (主)", "sublabel": "会话 / 限流 / 配置 / FAQ", "brand": "redis", "pos": [430, 450], "size": [150, 62] },
+    { "id": "milvus", "type": "database", "label": "Milvus", "sublabel": "知识库向量检索", "pos": [610, 450], "size": [140, 62] },
+    { "id": "ota-coordinator", "type": "backend", "label": "ota-coordinator", "sublabel": ":8005 · 两阶段 /plan + /confirm", "pos": [720, 290], "size": [200, 62] },
+    { "id": "planner-agent", "type": "backend", "label": "planner-agent", "sublabel": "行程计划生成(LLM+降级模板)", "pos": [620, 600], "size": [180, 62] },
+    { "id": "workers", "type": "backend", "label": "worker agents", "sublabel": "flight / train / hotel · 直连 create_* + pay_*", "pos": [840, 600], "size": [230, 62] },
+    { "id": "tripsim", "type": "external", "label": "TripSim Hub", "sublabel": "Mock OTA · :8010", "pos": [1130, 600], "size": [150, 62] },
+    { "id": "redis-a2a", "type": "database", "label": "Redis (A2A)", "sublabel": "env 注入 · 限流 / 幂等 / 计划缓存", "brand": "redis", "pos": [1130, 450], "size": [150, 62] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "A2A 多智能体集群 · agent_zs_net", "wraps": ["ota-coordinator", "planner-agent", "workers", "redis-a2a"] }
+  ],
+  "connections": [
+    { "id": "users-to-agentzs", "from": "users", "to": "agent-zs", "label": "HTTP / SSE", "variant": "emphasis", "fromSide": "right", "toSide": "left" },
+    { "id": "agentzs-to-mysql", "from": "agent-zs", "to": "mysql", "label": "SQL 查询", "fromSide": "bottom", "toSide": "top", "labelDx": -45 },
+    { "id": "agentzs-to-redis", "from": "agent-zs", "to": "redis", "label": "会话 / 限流", "fromSide": "bottom", "toSide": "top" },
+    { "id": "agentzs-to-milvus", "from": "agent-zs", "to": "milvus", "label": "RAG 检索", "fromSide": "bottom", "toSide": "top", "labelDx": 45 },
+    { "id": "agentzs-to-embedding", "from": "agent-zs", "to": "embedding", "label": "向量化 / 精排", "fromSide": "top", "toSide": "bottom", "via": [[375, 180], [630, 180]], "labelAt": [555, 162] },
+    { "id": "agentzs-to-llm", "from": "agent-zs", "to": "llm", "label": "NLU / 生成", "fromSide": "top", "toSide": "bottom", "labelAt": [335, 230] },
+    { "id": "agentzs-to-qweather", "from": "agent-zs", "to": "qweather", "label": "天气查询", "fromSide": "top", "toSide": "bottom", "via": [[375, 180], [115, 180]], "labelAt": [200, 162] },
+    { "id": "agentzs-to-ota", "from": "agent-zs", "to": "ota-coordinator", "label": "OTA 关键词兜底", "variant": "dashed", "fromSide": "right", "toSide": "left" },
+    { "id": "ota-to-planner", "from": "ota-coordinator", "to": "planner-agent", "label": "generate_plan", "fromSide": "right", "toSide": "top", "via": [[990, 321], [990, 580], [710, 580]], "labelAt": [860, 568] },
+    { "id": "ota-to-workers", "from": "ota-coordinator", "to": "workers", "label": "dispatch search×3 / create×3 / pay×3", "fromSide": "bottom", "toSide": "top", "labelDy": -42 },
+    { "id": "workers-to-tripsim", "from": "workers", "to": "tripsim", "label": "航班 / 火车 / 酒店", "fromSide": "right", "toSide": "left", "labelDy": 55 }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "入口与主服务", "items": ["内嵌 HTML 单页由 agent-zs :8001 直接提供", "LangGraph 编排 + 确定性规则引擎", "OTA 关键词兜底路由到差旅集群"] },
+    { "dot": "emerald", "title": "数据与本次变更", "items": ["MySQL wms ERP · 178 表 · 业务事实源", "Redis 主库 · 会话 / 限流 / 配置 / FAQ", "A2A 集群独占 Redis(env 注入)用于限流与幂等", "Milvus + Embedding 支撑知识库 RAG"] },
+    { "dot": "rose", "title": "外部、多智能体与变更", "items": ["DeepSeek / Anthropic 大模型(可热切换)", "和风天气 QWeather 实时天气", "A2A 服务经 Registry 端点向 agent-zs 注册心跳", "TripSim Hub Mock OTA 票务数据", "变更:book_trip 路由前置 + 两阶段 /plan + /confirm + worker 直连 create_*/pay_*"] }
+  ]
+}
