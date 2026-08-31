@@ -397,3 +397,78 @@ class TestOtaNode:
         result = await flow.ota_node({"user_input": "随便说点什么"})
         assert result["agent_name"] == "capability_router"
         assert result["result"]["status"] == "need_input"
+
+
+# ─────────────────────────── confirm：待确认行程存储迁移（Redis） ───────────────────────────
+
+class _MemoryPendingStore:
+    """内存 pending 存储替身，模拟 Redis 往返，记录消费动作。"""
+
+    def __init__(self):
+        self.data: dict[str, dict] = {}
+        self.consumed: list[str] = []
+
+    async def save(self, request_id, user_id, plan_payload):
+        self.data[request_id] = {"user_id": user_id, "plan_payload": plan_payload}
+
+    async def load(self, request_id):
+        return self.data.get(request_id)
+
+    async def consume(self, request_id):
+        self.consumed.append(request_id)
+        self.data.pop(request_id, None)
+
+
+@pytest.fixture
+def pending_store(monkeypatch):
+    import app.services.ota_coordinator_client as mod
+
+    store = _MemoryPendingStore()
+    monkeypatch.setattr(mod, "save_pending_plan", store.save)
+    monkeypatch.setattr(mod, "load_pending_plan", store.load)
+    monkeypatch.setattr(mod, "consume_pending_plan", store.consume)
+    return store
+
+
+class TestConfirm:
+    @pytest.mark.asyncio
+    async def test_confirm_consumes_pending_and_returns_result(self, monkeypatch, pending_store):
+        import app.services.ota_coordinator_client as mod
+
+        _FakeAsyncClient.response = FakeResponse(200, {"overall_status": "completed", "step_results": []})
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+        client = OtaCoordinatorClient(base_url="http://test")
+        await pending_store.save("req-1", 7, {"plan": {"goal": "订机票"}, "options": []})
+
+        result = await client.confirm(request_id="req-1", user_id=7, trace_id="t-1")
+        assert result.status == "ok"
+        # 校验通过后消费 pending，阻断重复确认
+        assert "req-1" in pending_store.consumed
+        assert await pending_store.load("req-1") is None
+
+    @pytest.mark.asyncio
+    async def test_confirm_unknown_request_denied(self, monkeypatch, pending_store):
+        import app.services.ota_coordinator_client as mod
+
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+        client = OtaCoordinatorClient(base_url="http://test")
+
+        result = await client.confirm(request_id="req-missing", user_id=7)
+        assert result.status == "denied"
+        assert result.data["error_code"] == "PENDING_NOT_FOUND"
+
+    @pytest.mark.asyncio
+    async def test_confirm_cross_user_denied_without_consume(self, monkeypatch, pending_store):
+        import app.services.ota_coordinator_client as mod
+
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+        client = OtaCoordinatorClient(base_url="http://test")
+        await pending_store.save("req-1", 7, {"plan": {}})
+
+        result = await client.confirm(request_id="req-1", user_id=999)
+        assert result.status == "denied"
+        assert result.data["error_code"] == "PENDING_USER_MISMATCH"
+        # 跨用户拒绝不消费 pending，正确用户后续仍可确认
+        assert "req-1" not in pending_store.consumed
+        assert await pending_store.load("req-1") is not None

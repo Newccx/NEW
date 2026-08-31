@@ -12,18 +12,22 @@
 设计：
 - 只做转发 + 结果聚合，不做参数抽取（由 ota-coordinator 负责）
 - 网络不可达 / 超时 → status=error，绝不回退到通用 SQL 或编造数据
-- _pending_plans 内存表按 TTL 过期，避免长时间占用；TTL 15 分钟
+- 待确认行程存 Redis（a2a:ota-pending:{request_id}），TTL 15 分钟自动过期
 """
 
 import logging
 import os
 import time as _time
-from datetime import datetime, timedelta
 from uuid import uuid4
 
 import httpx
 
 from app.orchestrator.capability_schema import CapabilityResult
+from app.services.ota_pending_store import (
+    consume_pending_plan,
+    load_pending_plan,
+    save_pending_plan,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,11 +40,6 @@ _STATUS_MAP = {
     "failed": "error",
     "rejected": "not_found",
 }
-
-# 待确认行程内存缓存：request_id → (user_id, created_at, plan_payload)
-# 15 分钟未确认自动失效，避免长期占用内存
-_PLAN_TTL = timedelta(minutes=15)
-
 
 def _short_time(value) -> str:
     """把 ISO 时间串截取为 HH:MM。"""
@@ -59,19 +58,6 @@ class OtaCoordinatorClient:
     def __init__(self, base_url: str | None = None, timeout: float = 30.0):
         self.base_url = (base_url or os.environ.get("OTA_COORDINATOR_URL", DEFAULT_BASE_URL)).rstrip("/")
         self.timeout = timeout
-        # 待确认行程内存表：request_id → (user_id, created_at, plan_payload)
-        # 仅在 confirm() 时校验 user_id + TTL；过期或跨用户均拒绝
-        self._pending_plans: dict[str, tuple[int, datetime, dict]] = {}
-
-    def _gc_pending_plans(self, now: datetime | None = None) -> None:
-        """清理过期的 _pending_plans 项，避免长期占用内存。"""
-        now = now or datetime.now()
-        expired = [
-            rid for rid, (_, created_at, _) in self._pending_plans.items()
-            if now - created_at > _PLAN_TTL
-        ]
-        for rid in expired:
-            self._pending_plans.pop(rid, None)
 
     async def plan(
         self,
@@ -88,7 +74,7 @@ class OtaCoordinatorClient:
         流程：
         1. POST {base_url}/api/v1/plan（user_input + capability_id + user_id）
         2. 拿到 plan/options/leg_summaries 后生成 request_id = uuid4()
-        3. 把 (user_id, now, payload) 写入 _pending_plans，供 confirm 校验
+        3. 把 (user_id, plan_payload) 写入 Redis 待确认表，供 confirm 校验
         4. 如传 progress_callback，附加推送 need_confirm 事件（前端据此渲染确认 UI）
         5. 返回 status="waiting_confirm" 的 CapabilityResult，data 内含 request_id/plan/options
 
@@ -133,9 +119,6 @@ class OtaCoordinatorClient:
             input={"user_input": user_input, "capability_id": capability_id,
                    "user_id": user_id, "session_id": session_id},
         )
-
-        # 顺手清理过期 pending 项（不影响本轮正确性）
-        self._gc_pending_plans()
 
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -207,8 +190,7 @@ class OtaCoordinatorClient:
             "raw_message": body.get("message"),
         }
         request_id = str(uuid4())
-        now = datetime.now()
-        self._pending_plans[request_id] = (user_id, now, plan_payload)
+        await save_pending_plan(request_id, user_id, plan_payload)
         elapsed = int((_time.monotonic() - t0) * 1000)
 
         option_count = len(plan_payload["options"])
@@ -280,7 +262,7 @@ class OtaCoordinatorClient:
 
         流程：
         1. 校验 request_id 存在 + 归属 user_id + 未过 TTL（过期/跨用户 → denied）
-        2. 从 _pending_plans pop 出缓存的 plan_payload
+        2. 从 Redis 待确认表取出缓存的 plan_payload
         3. POST {base_url}/api/v1/confirm，body 含 request_id + selected_options + plan/legs
         4. 把响应结果转成 CapabilityResult 透传
 
@@ -292,9 +274,7 @@ class OtaCoordinatorClient:
             selected_options: 用户按 leg 分组选中的 option dict（新路径，per-leg）
             progress_callback: 可选 SSE 进度回调
         """
-        # 顺手清理过期项，确保校验时 TTL 判断是最新
-        self._gc_pending_plans()
-        pending = self._pending_plans.get(request_id)
+        pending = await load_pending_plan(request_id)
         if pending is None:
             return CapabilityResult(
                 status="denied", capability="book_trip",
@@ -302,7 +282,8 @@ class OtaCoordinatorClient:
                 data={"error_code": "PENDING_NOT_FOUND"},
                 trace_id=trace_id,
             )
-        pending_user_id, created_at, plan_payload = pending
+        pending_user_id = pending.get("user_id")
+        plan_payload = pending.get("plan_payload") or {}
         # 跨用户确认一律拒绝（防越权）
         if pending_user_id != user_id:
             logger.warning("ota confirm 跨用户拒绝: pending_user=%s current_user=%s",
@@ -313,8 +294,8 @@ class OtaCoordinatorClient:
                 data={"error_code": "PENDING_USER_MISMATCH"},
                 trace_id=trace_id,
             )
-        # 身份验证后、任何 await 之前消费 pending 项，阻断并发确认重复提交
-        self._pending_plans.pop(request_id, None)
+        # 归属校验通过后消费 pending 项，阻断并发确认重复提交
+        await consume_pending_plan(request_id)
 
         payload: dict = {
             "request_id": request_id,
