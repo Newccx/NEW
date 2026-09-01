@@ -773,7 +773,8 @@ async def capability_permission_node(state: AgentState) -> dict:
     await _emit_progress(
         state, node="capability_permission", action="实时权限快照读取完成",
         detail=(
-            f"角色 {len(snapshot.roles)} 个；功能权限 {len(snapshot.permission_codes)} 项；"
+            f"角色 {len(snapshot.roles)} 个；功能权限 "
+            f"{len(snapshot.permission_codes) if snapshot.permission_codes is not None else '无限制'} 项；"
             f"数据范围：仓库 {len(snapshot.warehouse_ids)}、区域 {len(snapshot.region_ids)}、"
             f"客户 {len(snapshot.customer_ids)}、商品 {len(snapshot.product_ids)}。"
         ),
