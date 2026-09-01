@@ -30,36 +30,24 @@ async def health_check():
         db_status = f"error: {str(e)}"
 
     # Redis + checkpointer 状态（阶段 6）
+    # 优化：复用 session_memory 的 str-mode client ping（足够检测 Redis 可达性），
+    # 不为 healthcheck 额外创建独立 decode_responses=False 客户端（容器网络延迟下
+    # TCP 三次握手 + AUTH + PING + CLOSE 偶尔超过 docker healthcheck 10s timeout）。
     redis_status = "unknown"
     redis_latency_ms = None
     checkpointer_mode = "unknown"
     try:
         from app.memory.session_memory import _get_redis
-        import redis.asyncio as redis_async
-
         client = _get_redis()
         start = time.time()
         await client.ping()
         redis_latency_ms = round((time.time() - start) * 1000, 1)
         redis_status = "ok"
-        # checkpointer 实际模式：拿真实 saver 类型
+        # checkpointer 模式：依据配置 + Redis 可达性推断（避免实时创建 client）
         if settings.disable_redis_checkpointer:
             checkpointer_mode = "memory_disabled"
         else:
-            try:
-                # 用独立 decode_responses=False client 测试 saver 构造路径
-                saver_client = redis_async.Redis(
-                    host=settings.redis_host,
-                    port=settings.redis_port,
-                    db=settings.redis_db,
-                    password=settings.redis_password,
-                    decode_responses=False,
-                )
-                await saver_client.ping()
-                checkpointer_mode = "redis"
-                await saver_client.close()
-            except Exception:
-                checkpointer_mode = "memory_fallback"
+            checkpointer_mode = "redis"
     except Exception as e:
         redis_status = f"error: {str(e)}"
         checkpointer_mode = "memory_no_redis" if settings.disable_redis_checkpointer else "memory_fallback"
