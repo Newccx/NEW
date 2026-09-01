@@ -1,4 +1,7 @@
-"""写操作端点 - 单据管理"""
+"""写操作端点 - 单据管理
+
+阶段 5：单据类型配置改为 [DocTypeRegistry](app/services/doc_type_registry.py) 统一管理。
+"""
 
 import logging
 
@@ -6,7 +9,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.gateway.auth import verify_token
-from app.tools.erp_api_tool import DOCUMENT_TYPES
+from app.services.doc_type_registry import DocTypeRegistry
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -17,7 +20,7 @@ async def get_document_types():
     """获取支持的单据类型"""
     return {
         "status": "ok",
-        "types": list(DOCUMENT_TYPES.keys()),
+        "types": list(DocTypeRegistry.list_keys()),
     }
 
 
@@ -35,7 +38,8 @@ async def list_documents(
         status: 状态过滤
         limit: 返回数量
     """
-    if doc_type not in DOCUMENT_TYPES:
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is None:
         return {"status": "error", "message": f"不支持的单据类型: {doc_type}"}
 
     from sqlalchemy import text
@@ -43,17 +47,14 @@ async def list_documents(
 
     try:
         async for session in get_session():
-            table = DOCUMENT_TYPES[doc_type]["table"]
-            no_field = DOCUMENT_TYPES[doc_type].get("no_field", "id")
-
             if status:
                 result = await session.execute(
-                    text(f"SELECT * FROM {table} WHERE status = :status AND (deleted = 0 OR deleted IS NULL) ORDER BY created_at DESC LIMIT :limit"),
+                    text(f"SELECT * FROM {cfg.table} WHERE status = :status AND (deleted = 0 OR deleted IS NULL) ORDER BY created_at DESC LIMIT :limit"),
                     {"status": status, "limit": limit},
                 )
             else:
                 result = await session.execute(
-                    text(f"SELECT * FROM {table} WHERE (deleted = 0 OR deleted IS NULL) ORDER BY created_at DESC LIMIT :limit"),
+                    text(f"SELECT * FROM {cfg.table} WHERE (deleted = 0 OR deleted IS NULL) ORDER BY created_at DESC LIMIT :limit"),
                     {"limit": limit},
                 )
 
@@ -92,7 +93,8 @@ async def get_document(
     user_info: dict = Depends(verify_token),
 ):
     """查询单据详情"""
-    if doc_type not in DOCUMENT_TYPES:
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is None:
         return {"status": "error", "message": f"不支持的单据类型: {doc_type}"}
 
     from sqlalchemy import text
@@ -100,11 +102,8 @@ async def get_document(
 
     try:
         async for session in get_session():
-            table = DOCUMENT_TYPES[doc_type]["table"]
-            no_field = DOCUMENT_TYPES[doc_type].get("no_field", "id")
-
             result = await session.execute(
-                text(f"SELECT * FROM {table} WHERE `{no_field}` = :doc_no"),
+                text(f"SELECT * FROM {cfg.table} WHERE `{cfg.no_field}` = :doc_no"),
                 {"doc_no": doc_no},
             )
             row = result.mappings().first()

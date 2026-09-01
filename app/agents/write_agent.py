@@ -8,6 +8,9 @@
 
 Phase 2 通用化：单据类型 / 必填字段 / 中文 label 全部从 capability_registry 读取，
 消除 WriteAgent 私有 DOC_TYPE_FIELDS 双份维护。
+
+阶段 5：中文名 `_doc_name` 改读 [DocTypeRegistry](app/services/doc_type_registry.py)，
+新增 doc_type 三处必登（capability_registry / DocTypeRegistry / OrderTableRegistry）。
 """
 
 import re
@@ -21,19 +24,17 @@ from app.agent.llm_client import llm_client
 from app.memory import session_memory
 from app.orchestrator.capability_registry import registry
 from app.policy.engine import has_permission
+from app.services.doc_type_registry import DocTypeRegistry
 
 logger = logging.getLogger(__name__)
 
 
 def _doc_name(doc_type: str) -> str:
-    """单据类型 → 中文名（前端展示用）。"""
-    return {
-        "purchase_order": "采购订单",
-        "sales_order": "销售订单",
-        "stock_in_order": "入库单",
-        "stock_out_order": "出库单",
-        "expense_reimbursement": "报销单",
-    }.get(doc_type, doc_type)
+    """单据类型 → 中文名（前端展示用，阶段 5：从 DocTypeRegistry 读取）。"""
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is not None and cfg.chinese_name:
+        return cfg.chinese_name
+    return doc_type
 
 
 EXTRACT_PARAMS_PROMPT = """你是一个 ERP 参数提取专家。根据用户输入提取创建单据所需参数。
@@ -123,10 +124,7 @@ class WriteAgent:
             # 2. 验证单据类型：从 registry 拿 definition（Phase 2 通用化）
             definition = registry.get(doc_type)
             if definition is None:
-                supported = "、".join(_doc_name(dt) for dt in (
-                    "purchase_order", "sales_order", "stock_in_order",
-                    "stock_out_order", "expense_reimbursement",
-                ))
+                supported = "、".join(_doc_name(dt) for dt in DocTypeRegistry.list_keys())
                 return {
                     "status": "error",
                     "message": f"不支持的单据类型，目前支持：{supported}",

@@ -1,4 +1,11 @@
-"""业务能力白名单与处理策略的唯一来源。"""
+"""业务能力白名单与处理策略的唯一来源。
+
+阶段 5：新增 6 个读侧订单 capability（按 OrderTableRegistry 覆盖范围展开），
+新增 doc_type 时三处必登：
+- 本 registry（CapabilityDefinition + handler）
+- [app/services/order_table_registry.py](app/services/order_table_registry.py)（读侧 OrderTableConfig）
+- [app/services/doc_type_registry.py](app/services/doc_type_registry.py)（写侧 OrderDocTypeConfig）
+"""
 
 from app.orchestrator.capability_schema import CapabilityDefinition
 from app.policy.engine import DOC_TYPE_ADD_PERMISSION
@@ -157,5 +164,23 @@ registry = CapabilityRegistry((
         },
         write_operation=True, requires_confirmation=True,
         handler="write", permission_code=DOC_TYPE_ADD_PERMISSION["expense_reimbursement"],
+    ),
+    # ── 阶段 5：6 个读侧订单 capability，按 OrderTableRegistry 覆盖范围展开 ──
+    # my_orders 类：复用 MyOrdersService.get_orders_by_doc_type，按 doc_type 推表。
+    CapabilityDefinition(name="get_purchase_order", handler="my_orders"),
+    CapabilityDefinition(name="get_sales_return_order", handler="my_orders"),
+    CapabilityDefinition(name="get_stock_transfer_order", handler="my_orders"),
+    # order_workflow 类：复用 OrderWorkflowService.get，按 doc_type 推表 + 取精简 data。
+    CapabilityDefinition(
+        name="get_purchase_order_current_approver",
+        required_entities=("order_no",), handler="order_workflow",
+    ),
+    CapabilityDefinition(
+        name="get_sales_return_order_current_approver",
+        required_entities=("order_no",), handler="order_workflow",
+    ),
+    CapabilityDefinition(
+        name="get_stock_transfer_order_current_approver",
+        required_entities=("order_no",), handler="order_workflow",
     ),
 ))

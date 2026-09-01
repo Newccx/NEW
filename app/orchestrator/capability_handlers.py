@@ -3,6 +3,7 @@
 from app.orchestrator.capability_schema import CapabilityRequest, CapabilityResult
 from app.memory.user_memory import user_memory
 from app.services.business_trip_service import business_trip_service
+from app.services.my_orders_service import my_orders_service
 from app.services.order_workflow_service import order_workflow_service
 from app.services.permission_snapshot_service import PermissionSnapshot, permission_snapshot_service
 from app.services.permission_presentation_service import permission_presentation_service
@@ -120,10 +121,19 @@ profile_capability_handler = ProfileCapabilityHandler()
 async def handle_order_workflow(
     request: CapabilityRequest, snapshot: PermissionSnapshot, trace_id: str | None,
 ) -> CapabilityResult:
-    """执行订单流程或当前处理人专用查询，不进入通用 SQL 链路。"""
-    result = await order_workflow_service.get(request.entities["order_no"], snapshot)
+    """执行订单流程或当前处理人专用查询，不进入通用 SQL 链路。
+
+    阶段 5：根据 request.capability 解析 doc_type，透传到 OrderWorkflowService。
+    - `get_order_workflow` / `get_order_current_approver`：doc_type=None（向后兼容 sales_order）
+    - `get_purchase_order_workflow` / `_current_approver`：doc_type="purchase_order"
+    - `get_sales_return_order_workflow` / `_current_approver`：doc_type="sales_return_order"
+    - `get_stock_transfer_order_workflow` / `_current_approver`：doc_type="stock_transfer_order"
+    """
+    order_no = request.entities["order_no"]
+    doc_type = _resolve_order_workflow_doc_type(request.capability)
+    result = await order_workflow_service.get(order_no, snapshot, doc_type=doc_type)
     data = result.data
-    if request.capability == "get_order_current_approver" and data is not None:
+    if request.capability.endswith("_current_approver") and data is not None:
         data = {
             "order_no": result.order_no,
             "approval_status": result.approval_status,
@@ -134,6 +144,50 @@ async def handle_order_workflow(
         status=result.status, capability=request.capability, message=result.message,
         data=data, trace_id=trace_id,
     )
+
+
+def _resolve_order_workflow_doc_type(capability: str) -> str | None:
+    """按 capability 名推 doc_type；旧 capability 返回 None（向后兼容）。"""
+    # 旧 capability：保留 sales_order 兜底
+    if capability in {"get_order_workflow", "get_order_current_approver"}:
+        return None
+    # 新 capability：剥前缀
+    prefix_map = {
+        "get_purchase_order_workflow": "purchase_order",
+        "get_purchase_order_current_approver": "purchase_order",
+        "get_sales_return_order_workflow": "sales_return_order",
+        "get_sales_return_order_current_approver": "sales_return_order",
+        "get_stock_transfer_order_workflow": "stock_transfer_order",
+        "get_stock_transfer_order_current_approver": "stock_transfer_order",
+    }
+    return prefix_map.get(capability)
+
+
+async def handle_my_orders(
+    request: CapabilityRequest, snapshot: PermissionSnapshot, trace_id: str | None,
+) -> CapabilityResult:
+    """订单列表查询通用入口。
+
+    阶段 5：根据 request.capability 推 doc_type，透传到 MyOrdersService。
+    - `get_my_orders` → sales_order
+    - `get_purchase_order` → purchase_order
+    - `get_sales_return_order` → sales_return_order
+    - `get_stock_transfer_order` → stock_transfer_order
+    """
+    doc_type = _resolve_my_orders_doc_type(request.capability)
+    return await my_orders_service.get_orders_by_doc_type(snapshot, doc_type, trace_id)
+
+
+def _resolve_my_orders_doc_type(capability: str) -> str:
+    """按 capability 名推 doc_type。"""
+    # 直接映射
+    mapping = {
+        "get_my_orders": "sales_order",
+        "get_purchase_order": "purchase_order",
+        "get_sales_return_order": "sales_return_order",
+        "get_stock_transfer_order": "stock_transfer_order",
+    }
+    return mapping.get(capability, "sales_order")
 
 
 async def handle_business_trip(

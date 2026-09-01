@@ -1184,8 +1184,8 @@ async def _dispatch_validated_capability(
         snapshot = _snapshot_from_state(state)
         if snapshot is None:
             return _unimplemented_capability_result(request, state.get("trace_id"), "订单查询权限信息不完整，请稍后再试")
-        from app.services.my_orders_service import my_orders_service
-        return await my_orders_service.get(snapshot, state.get("trace_id"))
+        from app.orchestrator.capability_handlers import handle_my_orders
+        return await handle_my_orders(request, snapshot, state.get("trace_id"))
     if definition.handler in {"profile", "permissions"}:
         from app.orchestrator.capability_handlers import profile_capability_handler
         if request.capability == "get_my_profile":

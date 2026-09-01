@@ -4,6 +4,9 @@
 - 创建单据
 - 更新单据状态
 - 调用 ERP 业务接口
+
+阶段 5：单据类型配置改为 [DocTypeRegistry](app/services/doc_type_registry.py) 统一管理，
+消除本地 DOCUMENT_TYPES 硬编码字典。
 """
 
 import logging
@@ -13,33 +16,9 @@ from datetime import datetime
 from sqlalchemy import text
 
 from app.db.session import get_session
+from app.services.doc_type_registry import DocTypeRegistry
 
 logger = logging.getLogger(__name__)
-
-
-# 单据类型配置
-DOCUMENT_TYPES = {
-    "purchase_order": {
-        "table": "purchase_order",
-        "no_field": "order_no",
-        "required_fields": ["supplier_id", "warehouse_id", "order_date"],
-    },
-    "sales_order": {
-        "table": "sales_order",
-        "no_field": "order_no",
-        "required_fields": ["customer_id", "warehouse_id", "order_date"],
-    },
-    "stock_in_order": {
-        "table": "stock_in_order",
-        "no_field": "in_no",
-        "required_fields": ["warehouse_id", "in_type"],
-    },
-    "stock_out_order": {
-        "table": "stock_out_order",
-        "no_field": "out_no",
-        "required_fields": ["warehouse_id", "out_type"],
-    },
-}
 
 
 class ErpApiTool:
@@ -84,14 +63,14 @@ class ErpApiTool:
         tenant_id: int,
     ) -> dict:
         """创建单据"""
-        if doc_type not in DOCUMENT_TYPES:
+        cfg = DocTypeRegistry.get(doc_type)
+        if cfg is None:
             return {
                 "status": "error",
                 "message": f"不支持的单据类型: {doc_type}",
                 "error_code": "INVALID_DOC_TYPE",
             }
 
-        config = DOCUMENT_TYPES[doc_type]
         doc_no = f"{doc_type.upper()}-{uuid.uuid4().hex[:8].upper()}"
 
         try:
@@ -106,18 +85,18 @@ class ErpApiTool:
                 }
 
                 # 添加单据编号
-                if config["no_field"]:
-                    fields.append(config["no_field"])
+                if cfg.no_field:
+                    fields.append(cfg.no_field)
                     values.append(f":no_field")
                     query_params["no_field"] = doc_no
 
                 # 添加状态
-                fields.append("status")
+                fields.append(cfg.status_field)
                 values.append(":status")
-                query_params["status"] = "DRAFT"
+                query_params["status"] = cfg.default_status
 
                 # 执行插入
-                sql = f"INSERT INTO {config['table']} ({', '.join(fields)}) VALUES ({', '.join(values)})"
+                sql = f"INSERT INTO {cfg.table} ({', '.join(fields)}) VALUES ({', '.join(values)})"
                 await session.execute(text(sql), query_params)
 
                 # 记录审计日志
@@ -166,14 +145,14 @@ class ErpApiTool:
         tenant_id: int,
     ) -> dict:
         """更新单据状态"""
-        if doc_type not in DOCUMENT_TYPES:
+        cfg = DocTypeRegistry.get(doc_type)
+        if cfg is None:
             return {
                 "status": "error",
                 "message": f"不支持的单据类型: {doc_type}",
                 "error_code": "INVALID_DOC_TYPE",
             }
 
-        config = DOCUMENT_TYPES[doc_type]
         doc_id = params.get("doc_id")
         new_status = params.get("status")
 
@@ -188,7 +167,7 @@ class ErpApiTool:
             async for session in get_session():
                 # 更新状态
                 await session.execute(
-                    text(f"UPDATE {config['table']} SET status = :status, updated_at = :updated_at WHERE id = :id"),
+                    text(f"UPDATE {cfg.table} SET {cfg.status_field} = :status, updated_at = :updated_at WHERE id = :id"),
                     {"status": new_status, "updated_at": datetime.now(), "id": doc_id},
                 )
 

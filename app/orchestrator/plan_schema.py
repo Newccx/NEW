@@ -25,6 +25,13 @@ ACTION_AGENT_MAP = {
     "get_my_orders": "my_orders",
     "get_order_workflow": "order_workflow",
     "get_order_current_approver": "order_workflow",
+    # ── 阶段 5：6 个新读侧订单 capability 分发 ──
+    "get_purchase_order": "my_orders",
+    "get_purchase_order_current_approver": "order_workflow",
+    "get_sales_return_order": "my_orders",
+    "get_sales_return_order_current_approver": "order_workflow",
+    "get_stock_transfer_order": "my_orders",
+    "get_stock_transfer_order_current_approver": "order_workflow",
     "get_travel_policy": "travel_policy",
     "create_task": "task",
     "create_business_trip_request": "business_trip",

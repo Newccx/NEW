@@ -5,8 +5,14 @@
 - 销售订单 (sales_order)
 - 入库单 (stock_in_order)
 - 出库单 (stock_out_order)
+- 调拨单 (stock_transfer_order)
+- 销售退货单 (sales_return_order)
+- 报销单 (expense_reimbursement)
 
 每个写操作都记录审计日志。
+
+阶段 5：单据类型配置改为 [DocTypeRegistry](app/services/doc_type_registry.py) 统一管理，
+消除本地 DOCUMENT_TYPES 硬编码字典。
 """
 
 import logging
@@ -16,6 +22,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 from app.db.session import get_session
+from app.services.doc_type_registry import DocTypeRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -38,41 +45,9 @@ class DocumentResult:
         }
 
 
-# 单据类型配置
-DOCUMENT_TYPES = {
-    "purchase_order": {
-        "table": "purchase_order",
-        "required_fields": ["supplier_id", "warehouse_id", "order_date"],
-        "optional_fields": ["total_amount", "discount_amount", "pay_amount", "delivery_date", "remark"],
-        "status_field": "status",
-        "default_status": "DRAFT",
-        "no_field": "order_no",
-    },
-    "sales_order": {
-        "table": "sales_order",
-        "required_fields": ["customer_id", "warehouse_id", "order_date"],
-        "optional_fields": ["total_amount", "discount_amount", "pay_amount", "delivery_date", "remark"],
-        "status_field": "status",
-        "default_status": "DRAFT",
-        "no_field": "order_no",
-    },
-    "stock_in_order": {
-        "table": "stock_in_order",
-        "required_fields": ["warehouse_id", "in_type"],
-        "optional_fields": ["source_type", "source_no", "total_amount", "total_quantity", "remark"],
-        "status_field": "status",
-        "default_status": "DRAFT",
-        "no_field": "in_no",
-    },
-    "stock_out_order": {
-        "table": "stock_out_order",
-        "required_fields": ["warehouse_id", "out_type"],
-        "optional_fields": ["source_type", "source_no", "total_amount", "total_quantity", "remark"],
-        "status_field": "status",
-        "default_status": "DRAFT",
-        "no_field": "out_no",
-    },
-}
+# 单据类型配置（阶段 5：改为 DocTypeRegistry 统一管理，本地字典已删除）
+# 旧 DOCUMENT_TYPES 字典保留 import 别名以兼容外部测试 fixture。
+DOCUMENT_TYPES = {cfg.doc_type: cfg for cfg in (DocTypeRegistry.get(k) for k in DocTypeRegistry.list_keys()) if cfg}
 
 
 async def create_document(
@@ -83,20 +58,19 @@ async def create_document(
     idempotency_key: str = None,
 ) -> DocumentResult:
     """创建单据"""
-    # 验证单据类型
-    if doc_type not in DOCUMENT_TYPES:
+    # 验证单据类型（阶段 5：走 DocTypeRegistry）
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is None:
         return DocumentResult(
             doc_id="",
             doc_type=doc_type,
             status="error",
-            message=f"不支持的单据类型: {doc_type}，支持: {', '.join(DOCUMENT_TYPES.keys())}",
+            message=f"不支持的单据类型: {doc_type}，支持: {', '.join(DocTypeRegistry.list_keys())}",
         )
-
-    config = DOCUMENT_TYPES[doc_type]
 
     # 验证必填字段
     missing_fields = []
-    for field in config["required_fields"]:
+    for field in cfg.required_fields:
         if field not in payload or payload[field] is None:
             missing_fields.append(field)
 
@@ -123,26 +97,26 @@ async def create_document(
             }
 
             # 添加单据编号
-            if config["no_field"]:
-                fields.append(config["no_field"])
+            if cfg.no_field:
+                fields.append(cfg.no_field)
                 values.append(f":no_field")
                 params["no_field"] = doc_no
 
             # 添加单据字段
-            for field in config["required_fields"] + config["optional_fields"]:
+            for field in cfg.required_fields + cfg.optional_fields:
                 if field in payload and payload[field] is not None:
                     fields.append(field)
                     values.append(f":{field}")
                     params[field] = payload[field]
 
             # 添加状态字段
-            if config["status_field"]:
-                fields.append(config["status_field"])
+            if cfg.status_field:
+                fields.append(cfg.status_field)
                 values.append(f":status")
-                params["status"] = config["default_status"]
+                params["status"] = cfg.default_status
 
             # 执行插入
-            sql = f"INSERT INTO {config['table']} ({', '.join(fields)}) VALUES ({', '.join(values)})"
+            sql = f"INSERT INTO {cfg.table} ({', '.join(fields)}) VALUES ({', '.join(values)})"
             await session.execute(text(sql), params)
 
             # 记录审计日志（使用现有表结构）
@@ -172,7 +146,7 @@ async def create_document(
                 doc_id=doc_no,
                 doc_type=doc_type,
                 status="ok",
-                message=f"单据创建成功，状态: {config['default_status']}",
+                message=f"单据创建成功，状态: {cfg.default_status}",
             )
 
     except Exception as e:
@@ -187,17 +161,16 @@ async def create_document(
 
 async def get_document(doc_type: str, doc_id: str) -> dict | None:
     """获取单据详情"""
-    if doc_type not in DOCUMENT_TYPES:
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is None:
         return None
-
-    config = DOCUMENT_TYPES[doc_type]
 
     try:
         async for session in get_session():
             # 根据单据编号查询
-            no_field = config.get("no_field", "id")
+            no_field = cfg.no_field or "id"
             result = await session.execute(
-                text(f"SELECT * FROM {config['table']} WHERE {no_field} = :no LIMIT 1"),
+                text(f"SELECT * FROM {cfg.table} WHERE {no_field} = :no LIMIT 1"),
                 {"no": doc_id},
             )
             row = result.mappings().first()
@@ -216,15 +189,14 @@ async def update_document_status(
     remark: str = None,
 ) -> DocumentResult:
     """更新单据状态"""
-    if doc_type not in DOCUMENT_TYPES:
+    cfg = DocTypeRegistry.get(doc_type)
+    if cfg is None:
         return DocumentResult(
             doc_id=doc_id,
             doc_type=doc_type,
             status="error",
             message=f"不支持的单据类型: {doc_type}",
         )
-
-    config = DOCUMENT_TYPES[doc_type]
 
     # 状态流转验证
     valid_transitions = {
@@ -237,9 +209,9 @@ async def update_document_status(
     try:
         async for session in get_session():
             # 获取当前状态
-            no_field = config.get("no_field", "id")
+            no_field = cfg.no_field or "id"
             result = await session.execute(
-                text(f"SELECT {config['status_field']} FROM {config['table']} WHERE {no_field} = :no LIMIT 1"),
+                text(f"SELECT {cfg.status_field} FROM {cfg.table} WHERE {no_field} = :no LIMIT 1"),
                 {"no": doc_id},
             )
             row = result.fetchone()
@@ -273,7 +245,7 @@ async def update_document_status(
 
             # 更新状态
             await session.execute(
-                text(f"UPDATE {config['table']} SET {config['status_field']} = :status, updated_at = :updated_at WHERE {no_field} = :no"),
+                text(f"UPDATE {cfg.table} SET {cfg.status_field} = :status, updated_at = :updated_at WHERE {no_field} = :no"),
                 {"status": new_status, "updated_at": datetime.now(), "no": doc_id},
             )
 

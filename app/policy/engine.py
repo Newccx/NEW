@@ -16,6 +16,13 @@ permissions 字段（super_admin 为 None 表示无限制）。
 
 数据范围（ABAC）已在 JWT → user_permissions → data_agent 通道中实现，
 build_user_permissions() 统一打包。
+
+阶段 5：TABLE_VIEW_PERMISSION 中订单表项与 [OrderTableRegistry](../app/services/order_table_registry.py)
+对齐；DOC_TYPE_ADD_PERMISSION 与 [DocTypeRegistry](../app/services/doc_type_registry.py) 对齐。
+新增 doc_type 时：
+1. 在对应注册表登记 cfg（table / view_permission_code / add_permission_code）
+2. capability_registry.py 注册 capability
+3. 本文件映射表已对齐，**无需手动追加**
 """
 
 import logging

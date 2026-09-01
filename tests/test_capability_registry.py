@@ -34,7 +34,8 @@ def test_registry_rejects_unregistered_capability():
 
 
 def test_registry_contains_all_first_phase_capabilities():
-    """第一期业务能力 + Phase 2 新增 5 个写单据必须完整登记在唯一白名单中。"""
+    """第一期业务能力 + Phase 2 新增 5 个写单据 + 阶段 5 新增 6 个读侧订单 capability
+    必须完整登记在唯一白名单中。"""
     assert set(registry.names()) == {
         "chat", "describe_assistant",
         "get_my_profile", "set_preferred_name", "get_my_permissions", "get_my_orders",
@@ -47,6 +48,10 @@ def test_registry_contains_all_first_phase_capabilities():
         "purchase_order", "sales_order",
         "stock_in_order", "stock_out_order",
         "expense_reimbursement",
+        # 阶段 5：6 个读侧订单 capability，按 OrderTableRegistry 覆盖范围展开
+        "get_purchase_order", "get_purchase_order_current_approver",
+        "get_sales_return_order", "get_sales_return_order_current_approver",
+        "get_stock_transfer_order", "get_stock_transfer_order_current_approver",
     }
 
 
