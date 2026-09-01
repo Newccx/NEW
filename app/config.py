@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # LangGraph checkpointer 开关（阶段 6）
+    # True → 强制 MemorySaver（保留旧行为；线上 Redis 故障时秒级回退）
+    # False → Redis 可用走 RedisSaver，不可用降级 MemorySaver（默认）
+    # 来源：env DISABLE_REDIS_CHECKPOINTER（默认 "false"）
+    disable_redis_checkpointer: bool = False
+
     @property
     def database_url(self) -> str:
         """异步数据库连接 URL"""

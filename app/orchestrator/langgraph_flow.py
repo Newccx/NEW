@@ -2235,9 +2235,16 @@ def get_graph(checkpointer=None):
     if _compiled_graph is not None:
         # 已编译过：直接返回单例，避免重复 build_graph + 重建 saver 客户端
         return _compiled_graph
+    # 显式回滚开关：DISABLE_REDIS_CHECKPOINTER=true → 强制 MemorySaver
+    # 用于线上 Redis 故障 / saver 异常时秒级回退（无需改代码）
+    from app.config import settings
+    if settings.disable_redis_checkpointer:
+        logger.warning("DISABLE_REDIS_CHECKPOINTER=true，强制走 MemorySaver（process 内）")
+        saver = MemorySaver()
+        _compiled_graph = build_graph(checkpointer=saver)
+        return _compiled_graph
     try:
         import redis.asyncio as redis_async
-        from app.config import settings
         from app.orchestrator.redis_checkpoint_saver import RedisCheckpointSaver
 
         # 注意：decode_responses=False 是 saver 的硬性要求（msgpack 含非 UTF-8 字节）

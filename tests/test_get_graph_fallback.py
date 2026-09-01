@@ -92,3 +92,24 @@ class TestGetGraphFallback:
             graph = self.flow.get_graph()
         assert isinstance(graph.checkpointer, BaseCheckpointSaver)
         assert mock_saver_cls.called
+
+    def test_disable_redis_checkpointer_forces_memory(self):
+        """环境变量 DISABLE_REDIS_CHECKPOINTER=true → 强制 MemorySaver（线上回滚开关）。
+
+        验证：即使 RedisCheckpointSaver mock 可用，禁用开关也强制走 MemorySaver。
+        """
+        from app.config import settings
+        fake_saver = MagicMock(spec=BaseCheckpointSaver)
+        original = settings.disable_redis_checkpointer
+        settings.disable_redis_checkpointer = True
+        try:
+            with patch(
+                "app.orchestrator.redis_checkpoint_saver.RedisCheckpointSaver",
+                return_value=fake_saver,
+            ) as mock_saver_cls:
+                graph = self.flow.get_graph()
+            # 强制 MemorySaver，未调用 Redis 工厂
+            assert isinstance(graph.checkpointer, InMemorySaver)
+            assert not mock_saver_cls.called
+        finally:
+            settings.disable_redis_checkpointer = original
