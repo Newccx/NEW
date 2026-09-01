@@ -2208,13 +2208,49 @@ def build_graph(checkpointer=None):
 _compiled_graph = None
 
 
-def get_graph():
+def get_graph(checkpointer=None):
     """获取编译后的图（单例）。
 
-    带 MemorySaver checkpointer，使 need_input_node 的 interrupt/resume 可用。
-    生产可替换为持久化实现（AsyncPostgresSaver 等）。
+    checkpointer 优先级（阶段 6）：
+    1. 调用方显式传入 → 强制重建并缓存（测试 / 多实例共享场景）
+    2. 已编译过的单例 → 直接返回，避免重复 build_graph
+    3. Redis 可用 → RedisCheckpointSaver（持久化跨进程可恢复）
+    4. Redis 不可用 → 降级 MemorySaver（保留旧行为，不阻塞主流程）
+
+    生产可显式注入 AsyncPostgresSaver / SqliteSaver 等持久化实现。
+
+    注意：saver 内部序列化 checkpoint 为 msgpack bytes（含非 UTF-8 字节），
+    因此 saver 必须用 ``decode_responses=False`` 的 Redis 客户端；项目默认
+    [app/memory/session_memory.py](app/memory/session_memory.py) 的连接池是
+    ``decode_responses=True``（给 session / ota_pending 用），与 saver 不兼容，
+    故此处独立创建一个 bytes-mode 客户端。**不做启动时 ping**：失败由 LangGraph
+    运行时自然抛错（fastapi lifespan 的 init_redis 已 ping 过一次，运行时失败
+    即视为 Redis 整体故障）。
     """
     global _compiled_graph
-    if _compiled_graph is None:
-        _compiled_graph = build_graph(checkpointer=MemorySaver())
+    if checkpointer is not None:
+        # 调用方显式注入：重建并覆盖单例（幂等依赖调用方）
+        _compiled_graph = build_graph(checkpointer=checkpointer)
+        return _compiled_graph
+    if _compiled_graph is not None:
+        # 已编译过：直接返回单例，避免重复 build_graph + 重建 saver 客户端
+        return _compiled_graph
+    try:
+        import redis.asyncio as redis_async
+        from app.config import settings
+        from app.orchestrator.redis_checkpoint_saver import RedisCheckpointSaver
+
+        # 注意：decode_responses=False 是 saver 的硬性要求（msgpack 含非 UTF-8 字节）
+        saver_client = redis_async.Redis(
+            host=settings.redis_host,
+            port=settings.redis_port,
+            db=settings.redis_db,
+            password=settings.redis_password,
+            decode_responses=False,
+        )
+        saver = RedisCheckpointSaver(saver_client)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("RedisCheckpointSaver 初始化失败，降级 MemorySaver: %s", exc)
+        saver = MemorySaver()
+    _compiled_graph = build_graph(checkpointer=saver)
     return _compiled_graph
