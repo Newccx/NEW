@@ -114,6 +114,129 @@ class TestToResult:
         assert "暂未识别" in result.message
 
 
+# ─────────────────────────── plan() 空 leg 警告（修 #2） ───────────────────────────
+
+class TestPlanMessageEmptyLegs:
+    """修 #2：plan() 收到含空 leg 的 leg_summaries 时，必须在 message 末尾追加警告。
+
+    用户反馈：「没有去程的规划」 —— 当时 message 只说"已生成行程方案"，用户以为系统漏了；
+    实际是 TripSim 当天无数据。空 leg 警告明确告知用户"这条 leg 没数据"而非"系统漏了"。
+    """
+
+    @pytest.mark.asyncio
+    async def test_plan_message_warns_empty_departure_leg(self, monkeypatch):
+        """leg_summaries 含 departure status=empty 时，plan() 返回的 message 必须警告。"""
+        import app.services.ota_coordinator_client as mod
+
+        _FakeAsyncClient.response = FakeResponse(200, {
+            "plan": {"goal": "出差"},
+            "options": [],
+            "leg_summaries": [
+                {"leg": "departure", "status": "empty",
+                 "summary": "去程（当天无方案，请确认日期或起点终点是否正确）"},
+            ],
+            "message": "已生成行程方案，请选择后确认",
+        })
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+        client = OtaCoordinatorClient(base_url="http://test")
+        result = await client.plan(
+            user_input="明天上海到北京", capability_id="book_trip", user_id=1,
+        )
+
+        # 等待确认状态必须保留（两阶段流程不变）
+        assert result.status == "waiting_confirm"
+        # 必须追加空 leg 警告（中文 + 含 leg 中文标签）
+        assert "去程" in result.message
+        assert "无方案" in result.message
+
+    @pytest.mark.asyncio
+    async def test_plan_message_warns_multiple_empty_legs(self, monkeypatch):
+        """多条空 leg（如 departure + return 都无方案）时，message 一次列出全部。"""
+        import app.services.ota_coordinator_client as mod
+
+        _FakeAsyncClient.response = FakeResponse(200, {
+            "plan": {"goal": "出差"},
+            "options": [],
+            "leg_summaries": [
+                {"leg": "departure", "status": "empty", "summary": "去程（当天无方案）"},
+                {"leg": "hotel", "status": "ok", "summary": "酒店（找到 3 个方案）"},
+                {"leg": "return", "status": "empty", "summary": "回程（当天无方案）"},
+            ],
+            "message": "已生成行程方案",
+        })
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+        client = OtaCoordinatorClient(base_url="http://test")
+        result = await client.plan(
+            user_input="明天去北京出差", capability_id="book_trip", user_id=1,
+        )
+
+        # 必须列出全部空 leg
+        assert "去程" in result.message
+        assert "回程" in result.message
+        # 非空 leg（酒店）不应被列为"无方案"
+        assert "酒店当天无方案" not in result.message
+
+    @pytest.mark.asyncio
+    async def test_plan_message_no_warning_when_all_legs_have_options(self, monkeypatch):
+        """所有 leg 都有 options 时（status=ok），不追加空 leg 警告，避免画蛇添足。"""
+        import app.services.ota_coordinator_client as mod
+
+        _FakeAsyncClient.response = FakeResponse(200, {
+            "plan": {"goal": "出差"},
+            "options": [{"option_id": "o1"}],
+            "leg_summaries": [
+                {"leg": "departure", "status": "ok", "summary": "去程（找到 3 个航班）"},
+            ],
+            "message": "已生成行程方案",
+        })
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+        client = OtaCoordinatorClient(base_url="http://test")
+        result = await client.plan(
+            user_input="明天去北京", capability_id="book_trip", user_id=1,
+        )
+
+        # 无空 leg 时，message 不应有"无方案"警告
+        assert "无方案" not in result.message
+
+    @pytest.mark.asyncio
+    async def test_plan_message_also_written_to_data_for_interrupt_path(self, monkeypatch):
+        """修 #2 配套：含警告的 message 必须写入 data["message"]，
+        让 build_waiting_payload('ota_plan', data) 能从 raw.get('message') 拿到。
+
+        LangGraph ota_node 在 waiting_confirm 状态会 interrupt(payload)，
+        payload 从 data 构建；如果 message 不在 data 里，interrupt payload 用默认兜底，
+        空 leg 警告丢失，用户看到的 message 仍是「已生成行程方案」。
+        """
+        import app.services.ota_coordinator_client as mod
+
+        _FakeAsyncClient.response = FakeResponse(200, {
+            "plan": {"goal": "出差"},
+            "options": [],
+            "leg_summaries": [
+                {"leg": "departure", "status": "empty", "summary": "去程（当天无方案）"},
+            ],
+            "message": "已生成行程方案",
+        })
+        monkeypatch.setattr(mod.httpx, "AsyncClient", _FakeAsyncClient)
+
+        client = OtaCoordinatorClient(base_url="http://test")
+        result = await client.plan(
+            user_input="明天去北京", capability_id="book_trip", user_id=1,
+        )
+
+        # message 含警告
+        assert "去程" in result.message
+        assert "无方案" in result.message
+        # data["message"] 也含警告（关键：build_waiting_payload 从这里读）
+        assert "去程" in result.data["message"]
+        assert "无方案" in result.data["message"]
+        # data["message"] 必须与 result.message 完全一致
+        assert result.data["message"] == result.message
+
+
 # ─────────────────────────── items 提取（_extract_items） ───────────────────────────
 
 class TestExtractItems:

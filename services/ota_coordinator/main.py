@@ -138,6 +138,16 @@ def _summarize_leg(leg_name: str, item_count: int) -> str:
     return f"{leg_label}（{item_count} 个候选项）"
 
 
+def _summarize_empty_leg(leg_name: str) -> str:
+    """空 leg 摘要：让用户明确知道「这条 leg 没数据」而不是「系统漏了」。
+
+    用户反馈：TripSim 当天 0 数据时，旧实现静默隐藏 leg，agent-zs 看起来像漏了
+    去程。新行为：即使 items=[] 也必须写一条 leg_summary（status=empty）。
+    """
+    leg_label = {"departure": "去程", "hotel": "酒店", "return": "回程"}.get(leg_name, leg_name)
+    return f"{leg_label}（当天无方案，请确认日期或起点终点是否正确）"
+
+
 def _flight_item_to_option(leg: str, item: dict, idx: int) -> dict:
     """把 TripSim search_flights 返回的 item 转成 option dict。"""
     flight_id = item.get("flight_id")
@@ -221,6 +231,7 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
     options: list[dict] = []
     legs_order: list[str] = []
     legs_count: dict[str, int] = {}
+    legs_empty: dict[str, bool] = {}
 
     # 用 step_id 索引 → step.leg + step.action（StepResult 不含 action，需回查 plan）
     step_meta: dict[str, tuple[str, str]] = {
@@ -238,11 +249,17 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
         if not isinstance(data, dict):
             continue
         items = data.get("items") or []
-        if not items:
-            continue
 
         if leg not in legs_order:
             legs_order.append(leg)
+
+        if not items:
+            # 空 leg 也写入 leg_summary（status=empty），让用户看到「该 leg 无数据」
+            # 而不是「系统漏了这条 leg」。
+            legs_empty[leg] = True
+            continue
+
+        legs_empty[leg] = False
         legs_count[leg] = legs_count.get(leg, 0) + len(items[:_MAX_OPTIONS_PER_LEG])
 
         # 决定 item 转换器（按 A2A action 分派）
@@ -260,10 +277,20 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
         for i, item in enumerate(items[:_MAX_OPTIONS_PER_LEG]):
             options.append(converter(leg, item, i))
 
-    leg_summaries = [
-        {"leg": leg, "summary": _summarize_leg(leg, legs_count.get(leg, 0))}
-        for leg in legs_order
-    ]
+    leg_summaries = []
+    for leg in legs_order:
+        if legs_empty.get(leg, False):
+            leg_summaries.append({
+                "leg": leg,
+                "summary": _summarize_empty_leg(leg),
+                "status": "empty",
+            })
+        else:
+            leg_summaries.append({
+                "leg": leg,
+                "summary": _summarize_leg(leg, legs_count.get(leg, 0)),
+                "status": "ok",
+            })
     return options, leg_summaries
 
 

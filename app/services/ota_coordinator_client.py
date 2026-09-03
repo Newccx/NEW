@@ -245,6 +245,16 @@ class OtaCoordinatorClient:
         if plan_payload["extracted_params"]:
             data["extracted_params"] = plan_payload["extracted_params"]
         message = plan_payload["raw_message"] or "已生成行程方案，请选择后确认"
+        # 修 #2：leg_summaries 含空 leg（status=empty）时追加警告，
+        # 明确告知用户「这条 leg 当天无方案」而非「系统漏了」；
+        # 用户反馈痛点：「没有去程的规划，没有显示具体日期」
+        empty_warning = _format_empty_legs_warning(plan_payload["leg_summaries"])
+        if empty_warning:
+            message = f"{message}（{empty_warning}）"
+        # 修 #2 配套：把含警告的 message 同步写进 data["message"]，
+        # 让 build_waiting_payload("ota_plan", data) 能从 raw.get("message") 拿到含警告的文本。
+        # 否则 LangGraph 走 interrupt 路径时 message 走默认兜底，警告丢失。
+        data["message"] = message
         return CapabilityResult(
             status="waiting_confirm",
             capability=capability_id or "book_trip",
@@ -509,6 +519,33 @@ def _extract_items(step: dict) -> list:
     data = step.get("data") or {}
     inner = data.get("data") if isinstance(data.get("data"), dict) else {}
     return (inner or {}).get("items") or data.get("items") or []
+
+
+def _format_empty_legs_warning(leg_summaries: list) -> str:
+    """从 leg_summaries 提取空 leg，生成中文警告文本。
+
+    修 #2：当某 leg 的 status="empty" 时，告知用户「这条 leg 没数据，请确认日期或起点终点」
+    而不是「系统漏了」。空 leg 顺序按 leg_summaries 原顺序拼接（去程 → 酒店 → 回程）。
+
+    Args:
+        leg_summaries: ota-coordinator 返回的 leg 摘要列表，
+                       每项含 leg / status / summary 字段。
+
+    Returns:
+        中文警告文本（如 "去程、回程当天无方案，请确认日期或起点终点是否正确"）；
+        无空 leg 时返回空串。
+    """
+    if not leg_summaries:
+        return ""
+    leg_labels = {"departure": "去程", "hotel": "酒店", "return": "回程"}
+    empty = [
+        leg_labels.get(s.get("leg"), s.get("leg", "?"))
+        for s in leg_summaries
+        if s.get("status") == "empty"
+    ]
+    if not empty:
+        return ""
+    return "、".join(empty) + "当天无方案，请确认日期或起点终点是否正确"
 
 
 def _format_message(step_results: list, overall: str) -> str:

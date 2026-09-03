@@ -799,8 +799,13 @@ class TestAggregateOptions:
         assert [l["leg"] for l in leg_summaries] == ["departure", "hotel", "return"]
         assert {o["leg"] for o in options} == {"departure", "hotel", "return"}
 
-    def test_empty_items_yields_empty_options(self):
-        """read 步骤成功但 items 为空时，options 不应出错"""
+    def test_empty_items_yields_empty_options_with_leg_summary(self):
+        """read 步骤成功但 items 为空时：options 为空但 leg_summary 必须保留，
+        让用户看到「该 leg 没数据」而不是「系统漏了这条 leg」。
+
+        用户反馈场景：SHA→BJS 当天 TripSim 返 0 数据时，agent-zs 不应把去程静默
+        隐藏，必须在 leg_summaries 里给一条 status=empty 的记录。
+        """
         from services.ota_coordinator.main import _aggregate_options
         plan = self._plan_with_legs([
             {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
@@ -808,7 +813,10 @@ class TestAggregateOptions:
         r = self._stub_step_result("s1", [])
         options, leg_summaries = _aggregate_options(plan, [r])
         assert options == []
-        assert leg_summaries == []
+        assert len(leg_summaries) == 1
+        assert leg_summaries[0]["leg"] == "departure"
+        assert leg_summaries[0]["status"] == "empty"
+        assert "无" in leg_summaries[0]["summary"] or "0" in leg_summaries[0]["summary"]
 
     def test_failed_step_skipped(self):
         """read 步骤 status != completed 时跳过（避免把错误响应当候选项）"""
