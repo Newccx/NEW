@@ -61,6 +61,40 @@ class TestCapabilityRouter:
         assert isinstance(caps, list)
         assert all("capability_id" in c and "description" in c for c in caps)
 
+    def test_get_by_namespaced_id(self):
+        """精确匹配 namespaced id（"ota.book_trip"）应命中。"""
+        from services.ota_coordinator.capability_router import capability_router
+        cap = capability_router.get("ota.book_trip")
+        assert cap is not None
+        assert cap.capability_id == "ota.book_trip"
+
+    def test_get_by_short_id_falls_back_to_namespaced(self):
+        """短名 "book_trip" 也应命中（剥前缀兜底；OTA bug 主因）。
+
+        主服务 CapabilityRequest.capability 用 "book_trip" 无前缀，
+        本 router 注册用 "ota.book_trip" 带前缀。两端解耦期间先做宽松匹配。
+        否则精确查找落空 → 关键词兜底路由失败（用户输入若不含
+        "出差/行程/trip/出行"）→ options=[] → "没有可用方案"。
+        """
+        from services.ota_coordinator.capability_router import capability_router
+        cap = capability_router.get("book_trip")
+        assert cap is not None
+        assert cap.capability_id == "ota.book_trip"
+
+    def test_get_by_short_id_works_for_all_ota_capabilities(self):
+        """4 个 OTA 能力短名都应能命中（剥前缀兜底）。"""
+        from services.ota_coordinator.capability_router import capability_router
+        for short_id in ("book_flight", "book_train", "book_hotel", "book_trip"):
+            cap = capability_router.get(short_id)
+            assert cap is not None, f"{short_id} 应能命中"
+            assert cap.capability_id == f"ota.{short_id}"
+
+    def test_get_unknown_returns_none(self):
+        """完全未登记的 id（包括非前缀剥离后的）返回 None。"""
+        from services.ota_coordinator.capability_router import capability_router
+        assert capability_router.get("drop_database") is None
+        assert capability_router.get("unknown_capability") is None
+
 
 class TestUserInputExtractor:
     def test_extract_flight_with_cities(self):

@@ -101,9 +101,19 @@ class CapabilityRouter:
         return None
 
     def get(self, capability_id: str) -> OtaCapability | None:
-        """按能力 ID 精确查找，供上游已识别能力时跳过关键词路由。"""
+        """按能力 ID 精确查找，供上游已识别能力时跳过关键词路由。
+
+        兼容命名空间差异：主服务 CapabilityRequest.capability 用 "book_trip"（无前缀），
+        本 router 注册的是 "ota.book_trip"（带前缀）。两端解耦阶段 4 才落地，
+        这里先做剥前缀匹配，避免主服务发 "book_trip" 时精确查找落空掉到关键词兜底
+        （用户输入若不含 "出差/行程/trip/出行" 关键词会返回 options=[]）。
+        """
         for cap in self.capabilities:
             if cap.capability_id == capability_id:
+                return cap
+        # 剥前缀兜底：上游短名（book_trip）→ 本地名（ota.book_trip）
+        for cap in self.capabilities:
+            if cap.capability_id.split(".")[-1] == capability_id:
                 return cap
         return None
 
