@@ -17,7 +17,11 @@ class QueryRequest(BaseModel):
 
 class QueryResponse(BaseModel):
     status: str  # ok / clarify / error
-    data: list[dict] | None = None
+    # 修复：data 同时接受 list[dict]（query 成功路径）与 dict（need_input 路径
+    # 返回 {"missing_fields": [...]}）。faf02d6 引入以来一直是 list[dict]，
+    # 之前 4 字段全缺的低概率触发掩盖了与 need_input 路径的类型不匹配；
+    # Bug 3 修复后 need_input 路径更容易被触发，所以这里需要兼容。
+    data: list[dict] | dict | None = None
     sql: str | None = None
     message: str | None = None
     error_code: str | None = None
