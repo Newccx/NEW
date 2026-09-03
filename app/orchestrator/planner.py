@@ -91,8 +91,18 @@ CAPABILITY_CLASSIFY_PROMPT = """你是企业业务能力识别器。根据对话
 只能输出一个 JSON 对象，格式为 {{\"capability\": \"能力名称\", \"entities\": {{\"实体名\": \"值\"}}}}。
 禁止输出 SQL、解释、Markdown 或未登记能力。
 
-可用能力及必填实体：
+可用能力及必填实体（含中文标签）：
 {capabilities}
+
+约束：
+- 日期类实体统一输出 ISO 8601 格式 YYYY-MM-DD（如「今天」→ 当前日期，「明天」→ 当前日期 +1 天，「9 月 14 日」→ 2026-09-14；当前日期以系统时间为准）。
+- 中文城市名按原样保留，不要带「市」字（如「上海」不是「上海市」）。
+- 字段值优先从用户当前输入提取；上一轮草稿 / 对话历史只用作指代消解（避免漏抽当前已明示的字段）。
+- 只输出能力白名单中已登记的 capability；不确定时输出 {{\"capability\": \"need_input\", \"entities\": {{}}}}。
+
+示例：
+输入：上海出发，目的地是北京，出发日期是9月14日，返程日期是9月25日
+输出：{{"capability": "book_trip", "entities": {{"from_city": "上海", "to_city": "北京", "depart_date": "2026-09-14", "return_date": "2026-09-25"}}}}
 
 时间语义边界：用户询问天气时，无论问的是当前/今天、明天、后天，还是「未来 N 天」「N 天后」，统一输出 query_weather（worker 节点会按日期语义分发到实时或预报接口，1-7 天内均覆盖）。
 
@@ -563,8 +573,11 @@ class Planner:
                 for item in recent
             ) or history_text
 
+        # 注入中文 field_labels + ISO 日期格式提示，避免 LLM 看到 from_city/to_city/depart_date
+        # 这类英文 key 时漏抽（OTA bug：上海出发→from_city 抽出，但「目的地是北京」漏抽 to_city）。
         capability_lines = "\n".join(
-            f"- {definition.name}：必填实体 {', '.join(definition.required_entities) or '无'}"
+            f"- {definition.name}：必填实体 {', '.join(definition.required_entities) or '无'}；"
+            f"中文标签 {' / '.join(f'{k}={v}' for k, v in definition.field_labels.items()) or '无'}"
             for name in registry.names()
             if (definition := registry.get(name)) is not None
         )
