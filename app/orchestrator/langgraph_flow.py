@@ -493,21 +493,32 @@ async def classify_intent(state: AgentState) -> dict:
     session_id = state.get("session_id", "")
     logger.info("classify_intent: input=%r session=%r", user_input[:50], session_id)
 
-    # OTA 关键词兜底：LLM 不可用或识别失败时仍能路由到 ota-coordinator。
-    # 仅覆盖 4 个 OTA 业务能力的"是否属于 OTA 范畴"判断；具体参数抽取交给 ota-coordinator。
+    # OTA 关键词兜底：命中 OTA 关键词后，capability 用确定性命中值（更准）；
+    # 但实体参数（城市/日期/相对日期"明天"等）仍由 planner.classify_capability 走 LLM 抽取。
+    # Bug 3 修复：旧逻辑直接 entities={} 触发 need_input_node 4 字段全缺，
+    # 因为 _ota_fill_loop 用空 entities 计算 missing_fields，永远 4 个全报缺。
     ota_capability = _match_ota_keyword(user_input)
     if ota_capability:
         # 新需求或显式 OTA 关键词：清旧草稿，避免串台
         if session_id:
             await ota_draft_memory.clear_draft(session_id)
-        request = CapabilityRequest(capability=ota_capability, entities={})
+        llm_request = await planner.classify_capability(
+            user_input, state.get("messages"),
+        )
+        # LLM 抽取失败时降级为空 entities（_ota_fill_loop 多轮补参兜底）；
+        # capability 仍用关键词命中值（不因 LLM 失败被覆盖为 need_input）。
+        extracted = llm_request.entities if llm_request.capability != "need_input" else {}
+        request = CapabilityRequest(capability=ota_capability, entities=extracted)
         await _emit_progress(
-            state, node="classify_intent", action="OTA 关键词路由命中（跳过 LLM）",
-            detail=f"用户输入命中 OTA 关键词，直接路由到 {ota_capability}（跳过 LLM 分类）。",
+            state, node="classify_intent", action="OTA 关键词路由命中",
+            detail=(
+                f"用户输入命中 OTA 关键词 {ota_capability}，"
+                f"LLM 已抽实体 {len(extracted)} 个字段。"
+            ),
             input={"user_input": user_input, "session_id": session_id,
                    "session_has_draft": bool(await ota_draft_memory.load_draft(session_id)) if session_id else False},
-            output={"capability": ota_capability, "route": "ota_node",
-                    "draft_cleared": bool(session_id)},
+            output={"capability": ota_capability, "entities": extracted,
+                    "route": "ota_node", "draft_cleared": bool(session_id)},
         )
         return {"intent": "capability", "capability_request": request.model_dump()}
 

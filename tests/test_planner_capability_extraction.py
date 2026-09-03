@@ -203,3 +203,87 @@ def test_missing_fields_with_labels_for_book_trip_chinese():
     assert missing[0]["field"] == "to_city"
     # 关键：label 是「目的地城市」不是「目的城市」（截图 bug 根因：截图里 LLM 自由生成少了字）
     assert missing[0]["label"] == "目的地城市"
+
+
+# ============================================================
+# 5. classify_intent 关键词兜底必须调 LLM 抽实体（Bug 3 回归）
+# ============================================================
+
+@pytest.mark.asyncio
+async def test_classify_intent_keyword_fallback_must_invoke_llm_extraction(monkeypatch):
+    """关键词命中时不能直接 entities={}（Bug 3：4 字段全缺）。
+    必须调用 planner.classify_capability 抽实体，capability 保留关键词命中值。
+    """
+    from app.orchestrator import langgraph_flow as flow
+    from app.orchestrator.capability_schema import CapabilityRequest as CR
+
+    captured: dict = {}
+
+    async def fake_classify_capability(user_input, messages=None, context=None):
+        captured["user_input"] = user_input
+        captured["messages"] = messages
+        return CR(
+            capability="book_trip",
+            entities={
+                "from_city": "上海",
+                "to_city": "北京",
+                "depart_date": "2026-09-04",
+                "return_date": "2026-09-05",
+            },
+        )
+
+    # 用 monkeypatch（fixture 自动 teardown）避免污染后续测试
+    monkeypatch.setattr(flow.planner, "classify_capability", fake_classify_capability)
+    monkeypatch.setattr(flow.ota_draft_memory, "clear_draft", AsyncMock(return_value=None))
+    monkeypatch.setattr(flow.ota_draft_memory, "load_draft", AsyncMock(return_value=None))
+
+    state = {
+        "user_input": "明天上海出发去北京出差，规划行程",
+        "session_id": "test-session-bug3",
+        "messages": [],
+    }
+
+    result = await flow.classify_intent(state)
+
+    # 关键断言：capability 来自关键词命中（仍是 book_trip）
+    assert result["intent"] == "capability"
+    req = result["capability_request"]
+    # 关键断言：entities 不是空（修复前是 {}）
+    assert req["entities"] == {
+        "from_city": "上海",
+        "to_city": "北京",
+        "depart_date": "2026-09-04",
+        "return_date": "2026-09-05",
+    }
+    # 验证 LLM 真的被调用了
+    assert captured["user_input"] == "明天上海出发去北京出差，规划行程"
+
+
+@pytest.mark.asyncio
+async def test_classify_intent_keyword_fallback_llm_failure_keeps_empty_entities(monkeypatch):
+    """关键词兜底 + LLM 抽取失败 → 不抛异常、entities 降级为空，让 _ota_fill_loop 多轮补参。"""
+    from app.orchestrator import langgraph_flow as flow
+    from app.orchestrator.capability_schema import CapabilityRequest as CR
+
+    async def fake_classify_failure(user_input, messages=None, context=None):
+        # 模拟 LLM 输出未登记能力 / 非 JSON → planner 内部降级 need_input
+        return CR(capability="need_input", entities={})
+
+    monkeypatch.setattr(flow.planner, "classify_capability", fake_classify_failure)
+    monkeypatch.setattr(flow.ota_draft_memory, "clear_draft", AsyncMock(return_value=None))
+    monkeypatch.setattr(flow.ota_draft_memory, "load_draft", AsyncMock(return_value=None))
+
+    state = {
+        "user_input": "出差去北京",
+        "session_id": "test-session-bug3-fallback",
+        "messages": [],
+    }
+
+    result = await flow.classify_intent(state)
+
+    # capability 仍是关键词命中（book_trip），不会因 LLM 失败被改成 need_input
+    assert result["intent"] == "capability"
+    req = result["capability_request"]
+    assert req["capability"] == "book_trip"
+    # entities 降级为空（_ota_fill_loop 多轮补参兜底）
+    assert req["entities"] == {}

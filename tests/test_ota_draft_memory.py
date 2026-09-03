@@ -223,8 +223,23 @@ async def test_classify_intent_short_input_no_draft_falls_through(monkeypatch, f
 
 @pytest.mark.asyncio
 async def test_classify_intent_long_input_skips_draft_merge(monkeypatch, fake_redis):
-    """长输入（含 OTA 关键词）走 OTA 路由，不尝试填草稿。"""
+    """长输入（含 OTA 关键词）走 OTA 路由，不尝试填草稿；Bug 3 修复后
+    关键词兜底分支也调 LLM 抽实体（不再交空 entities）。"""
     import app.orchestrator.langgraph_flow as flow
+    from app.orchestrator.capability_schema import CapabilityRequest
+
+    captured = {}
+
+    async def fake_classify_capability(user_input, messages=None, context=None):
+        captured["user_input"] = user_input
+        return CapabilityRequest(
+            capability="book_trip",
+            entities={"from_city": "深圳", "to_city": "北京"},
+        )
+
+    # Bug 3 修复后：关键词兜底分支也会调 planner.classify_capability 抽实体，
+    # 必须 mock 掉避免打到真实 LLM
+    monkeypatch.setattr(flow.planner, "classify_capability", fake_classify_capability)
 
     await ota_draft_memory.save_draft(
         "sess-1", "book_trip",
@@ -236,10 +251,14 @@ async def test_classify_intent_long_input_skips_draft_merge(monkeypatch, fake_re
         "session_id": "sess-1",
         "trace_id": "t",
     })
-    # OTA 关键词命中 → 直接新 capability，草稿被清
+    # OTA 关键词命中 → 直接新 capability，草稿被清（不清就串台）
     assert result["intent"] == "capability"
     assert result["capability_request"]["capability"] == "book_trip"
-    assert result["capability_request"]["entities"] == {}
+    # Bug 3 修复后：entities 不再为空（关键词兜底也走 LLM 抽取）
+    assert captured["user_input"] == "明天从深圳到北京出差 3 天"
+    assert result["capability_request"]["entities"] == {
+        "from_city": "深圳", "to_city": "北京",
+    }
     assert await ota_draft_memory.load_draft("sess-1") is None
 
 
