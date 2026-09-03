@@ -22,11 +22,21 @@ import time
 import uuid
 from typing import Any
 
-import httpx
 import redis.asyncio as aioredis
 
 from app.config import settings
 from app.orchestrator.redis_checkpoint_saver import RedisCheckpointSaver
+
+# httpx 仅在 --health 检查时需要（lazy import，--skip-health 不强制依赖）
+_httpx = None
+
+
+def _get_httpx():
+    global _httpx
+    if _httpx is None:
+        import httpx as _mod
+        _httpx = _mod
+    return _httpx
 
 
 # ─────────────────────────── 测试配置 ───────────────────────────
@@ -45,6 +55,7 @@ def _result(name: str, ok: bool, detail: str = "") -> dict[str, Any]:
 async def check_health(api_url: str) -> dict[str, Any]:
     """1. /health 端点验证。"""
     try:
+        httpx = _get_httpx()
         async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.get(f"{api_url}/health")
         if r.status_code != 200:
