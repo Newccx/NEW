@@ -174,6 +174,28 @@ class UserInputExtractor:
                    "from_key": "from_station", "to_key": "to_station"},
     }
 
+    # 机场关键词 → 三字码（修 #4b「如果一个城市有多个机场我怎么选择」）
+    # TripSim 已支持 airport code 作为 origin/destination；用户口语中带机场关键字时
+    # 抽取出来透传到 flight-agent.search_flights，覆盖默认的城市码搜索。
+    _AIRPORT_KEYWORDS: dict[str, str] = {
+        # 北京
+        "首都": "PEK",
+        "大兴": "PKX",
+        # 上海
+        "虹桥": "SHA",
+        "浦东": "PVG",
+        # 广州
+        "白云": "CAN",
+        # 深圳
+        "宝安": "SZX",
+        # 成都
+        "双流": "CTU",
+        "天府": "TFU",
+    }
+    # 机场上下文关键字——纯三字码（如「订 BJS 到 SHA 的机票」）不会触发机场识别，
+    # 否则会和城市码混淆；必须搭配「机场/航站楼/起飞/落地/飞」之类的语义词。
+    _AIRPORT_CONTEXT_KEYWORDS = ("机场", "航站楼", "起飞", "落地", "降落")
+
     @classmethod
     def _today(cls) -> date:
         """北京时间今天。"""
@@ -395,6 +417,74 @@ class UserInputExtractor:
         return {"depart_transport": depart, "return_transport": ret}
 
     @classmethod
+    def _extract_airports(cls, text: str) -> dict[str, str | None]:
+        """修 #4b：抽取用户口语中指定的起降机场（覆盖默认城市码搜索）。
+
+        返回 {"from_airport": "PEK"/None, "to_airport": "PKX"/None}。
+
+        抽取规则：
+        1. 机场关键词（首都/大兴/虹桥/浦东/...）→ 直接映射到三字码（最高优先级）；
+        2. 机场上下文（机场/航站楼/起飞/落地）旁的三字码大写词 → 识别为机场码；
+        3. 单纯三字码（如「BJS/SHA」）保留给城市码抽取，避免误把城市当机场。
+        4. 「从/出发」前缀 → from_airport；「到/降落/落地」后缀 → to_airport。
+
+        TripSim 已支持把 airport code 作为 origin/destination 传 search_flights，
+        本函数输出透传到 flight-agent 即可让用户精确定位多机场。
+        """
+        result: dict[str, str | None] = {"from_airport": None, "to_airport": None}
+
+        # 1. 关键词匹配（首都/大兴/虹桥/浦东...）—— 优先级最高
+        for kw, code in cls._AIRPORT_KEYWORDS.items():
+            idx = text.find(kw)
+            if idx == -1:
+                continue
+            # 判断上下文方向：
+            # - 前面有「从/出发/起飞」字样 → from_airport
+            # - 后面有「降落/落地/到」字样 或 出现在文本末尾 → to_airport
+            head_window = text[max(0, idx - 3):idx]
+            tail_window = text[idx + len(kw):idx + len(kw) + 3]
+            if any(prefix in head_window for prefix in ("从", "起飞")):
+                result["from_airport"] = code
+            elif any(suffix in tail_window for suffix in ("降落", "落地")):
+                result["to_airport"] = code
+            else:
+                # 中性位置：按文本上下文的「去/到」就近判断
+                # 找到该 kw 之前最近的「去/到」，若为「到」→ to_airport；「去」→ from_airport
+                # 简化：用「from/to 都没有时」按能力调用方语境，这里默认 to_airport
+                # （用户「明天北京去上海首都机场」中「首都」是目的地机场）
+                result["to_airport"] = code
+
+        # 2. 机场上下文（机场/航站楼/起飞/落地/降落）旁的大写三字码
+        ctx_iter = list(re.finditer("|".join(cls._AIRPORT_CONTEXT_KEYWORDS), text))
+        for m in ctx_iter:
+            ctx_word = m.group()
+            ctx_pos = m.start()
+            # 在 ctx_pos 前后 ±15 字符窗口内找 [A-Z]{3}
+            window_start = max(0, ctx_pos - 15)
+            window_end = min(len(text), ctx_pos + len(ctx_word) + 15)
+            window = text[window_start:window_end]
+            for code_m in re.finditer(r"\b[A-Z]{3}\b", window):
+                code = code_m.group()
+                # 按上下文关键字语义决定方向：
+                # - 起飞 → from_airport
+                # - 落地/降落 → to_airport
+                # - 机场/航站楼 → 看 ctx 前的「从/起飞」前缀或 ctx 后的「降落/落地」后缀
+                if ctx_word == "起飞":
+                    result["from_airport"] = code
+                elif ctx_word in ("落地", "降落"):
+                    result["to_airport"] = code
+                else:
+                    # 「机场/航站楼」中性：看最近的「从/到」字样判断方向
+                    head_window = text[max(0, ctx_pos - 4):ctx_pos]
+                    if "从" in head_window or "起飞" in head_window:
+                        result["from_airport"] = code
+                    else:
+                        # 「到 SHA 机场」「PEK 机场出发」都按 to_airport 默认
+                        result["to_airport"] = code
+
+        return result
+
+    @classmethod
     def extract(cls, capability: OtaCapability, user_text: str) -> dict[str, Any]:
         """从 user_text 抽取 capability 所需参数。
 
@@ -478,6 +568,12 @@ class UserInputExtractor:
             transports = cls._extract_per_leg_transport(text)
             params["depart_transport"] = transports["depart_transport"]
             params["return_transport"] = transports["return_transport"]
+
+            # 机场抽取（修 #4b「多机场 UX」）：plan_generator 透传给 flight-agent，
+            # TripSim 已支持 airport code 作为 origin/destination。
+            airports = cls._extract_airports(text)
+            params["from_airport"] = airports["from_airport"]
+            params["to_airport"] = airports["to_airport"]
 
         return params
 

@@ -388,6 +388,67 @@ class TestUserInputExtractor:
         assert UserInputExtractor._resolve_days_offset("明天去") is None
         assert UserInputExtractor._resolve_days_offset("没提返程") is None
 
+    # ── Phase 4 #4b：多机场 UX —— 用户口语指定机场（修「如果一个城市有多个机场我怎么选择」）──
+
+    def test_extract_airport_keyword_to_capital(self):
+        """修 #4b：用户口语「到首都机场」→ to_airport=PEK；「从首都」→ from_airport=PEK。"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        assert UserInputExtractor._extract_airports("明天北京去上海，到首都机场")["to_airport"] == "PEK"
+        assert UserInputExtractor._extract_airports("明天从首都出发到上海")["from_airport"] == "PEK"
+
+    def test_extract_airport_keyword_daxing_pvg(self):
+        """修 #4b：用户口语「到大兴」「到浦东」「到虹桥」都能识别。"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        assert UserInputExtractor._extract_airports("北京去上海，到大兴")["to_airport"] == "PKX"
+        assert UserInputExtractor._extract_airports("上海去北京，到浦东")["to_airport"] == "PVG"
+        assert UserInputExtractor._extract_airports("上海去北京，到虹桥")["to_airport"] == "SHA"
+
+    def test_extract_airport_three_letter_code(self):
+        """修 #4b：用户直接写三字码「PEK」「SHA」也能识别（仅出现在机场上下文时）。
+        单纯三字码出现（如「订 BJS 到 SHA 的机票」）不应被识别为机场码，
+        否则会和城市码混淆。
+        """
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        # 机场关键字（机场/航站楼/起飞/落地）旁的三字码
+        assert UserInputExtractor._extract_airports("从 PEK 机场起飞")["from_airport"] == "PEK"
+        assert UserInputExtractor._extract_airports("到 SHA 机场落地")["to_airport"] == "SHA"
+        # 纯三字码不识别（保留给城市码）
+        assert UserInputExtractor._extract_airports("订 BJS 到 SHA 的机票")["from_airport"] is None
+        assert UserInputExtractor._extract_airports("订 BJS 到 SHA 的机票")["to_airport"] is None
+
+    def test_extract_airport_returns_both_none_when_no_airport(self):
+        """修 #4b：用户没指定机场时都返回 None。"""
+        from services.ota_coordinator.capability_router import UserInputExtractor
+        result = UserInputExtractor._extract_airports("明天北京去上海出差")
+        assert result == {"from_airport": None, "to_airport": None}
+
+    def test_extract_book_flight_populates_airport_params(self):
+        """修 #4b：book_flight 抽取应在 params 暴露 from_airport / to_airport 字段。
+        后端 plan_generator 透传给 flight-agent.search_flights，
+        TripSim 已支持 airport code 作为 origin/destination。
+        """
+        from services.ota_coordinator.capability_router import (
+            capability_router, user_input_extractor,
+        )
+        cap = capability_router.route("订机票")
+        params = user_input_extractor.extract(
+            cap, "明天北京到上海的机票，从首都机场起飞"
+        )
+        assert params.get("from_airport") == "PEK"
+        assert params.get("to_airport") is None
+
+    def test_extract_book_trip_populates_airport_params(self):
+        """修 #4b：book_trip（出差组合）也能抽到机场。"""
+        from services.ota_coordinator.capability_router import (
+            capability_router, user_input_extractor,
+        )
+        cap = capability_router.route("出差")
+        params = user_input_extractor.extract(
+            cap, "明天从北京首都机场出发去上海出差，大兴机场降落"
+        )
+        assert params.get("from_airport") == "PEK"
+        assert params.get("to_airport") == "PKX"
+
 
 # ─────────────────────────── AgentCardResolver ───────────────────────────
 

@@ -224,3 +224,74 @@ def test_a2a_invalid_json_returns_parse_error(client):
     body = resp.json()
     assert "error" in body
     assert body["error"]["code"] == -32700
+
+
+# ── Phase 4 #4b：多机场 UX —— search_flights 接受 from_airport / to_airport 覆盖 ──
+
+
+def test_search_flights_from_airport_overrides_origin(client):
+    """修 #4b：params 含 from_airport=PEK 时，应透传给 TripSim 覆盖 from_city=BJS。"""
+    payload = {
+        "jsonrpc": "2.0",
+        "method": "capabilities/search_flights",
+        "params": {
+            "from_city": "BJS",
+            "to_city": "SHA",
+            "date": "2026-09-10",
+            "from_airport": "PEK",
+        },
+        "id": 100,
+    }
+    resp = client.post("/a2a", json=payload)
+    body = resp.json()
+    assert "result" in body, body
+    fake = client.app.dependency_overrides if False else None  # 无 override，fake 在 fixture monkeypatch
+    # 直接通过 flight_service.client（fixture 里 monkeypatch 设的 fake）拿到 calls
+    from services.flight_agent.flight_service import flight_service
+    search_calls = [c for c in flight_service.client.calls if c[0] == "search_flights"]
+    assert search_calls, "TripSim search_flights 未被调用"
+    last_call = search_calls[-1]
+    # args = (origin, destination, date)，origin 应该是 PEK（机场码），不是 BJS
+    assert last_call[1][0] == "PEK", f"origin 应为 PEK，实际 {last_call[1][0]}"
+    assert last_call[1][1] == "SHA"
+
+
+def test_search_flights_to_airport_overrides_destination(client):
+    """修 #4b：params 含 to_airport=PKX 时，应透传给 TripSim 覆盖 to_city=BJS。"""
+    payload = {
+        "jsonrpc": "2.0",
+        "method": "capabilities/search_flights",
+        "params": {
+            "from_city": "SHA",
+            "to_city": "BJS",
+            "date": "2026-09-10",
+            "to_airport": "PKX",
+        },
+        "id": 101,
+    }
+    client.post("/a2a", json=payload)
+    from services.flight_agent.flight_service import flight_service
+    search_calls = [c for c in flight_service.client.calls if c[0] == "search_flights"]
+    last_call = search_calls[-1]
+    assert last_call[1][0] == "SHA"
+    assert last_call[1][1] == "PKX", f"destination 应为 PKX，实际 {last_call[1][1]}"
+
+
+def test_search_flights_no_airport_falls_back_to_city(client):
+    """修 #4b：未传 airport 时退回城市码（向后兼容）。"""
+    payload = {
+        "jsonrpc": "2.0",
+        "method": "capabilities/search_flights",
+        "params": {
+            "from_city": "BJS",
+            "to_city": "SHA",
+            "date": "2026-09-10",
+        },
+        "id": 102,
+    }
+    client.post("/a2a", json=payload)
+    from services.flight_agent.flight_service import flight_service
+    search_calls = [c for c in flight_service.client.calls if c[0] == "search_flights"]
+    last_call = search_calls[-1]
+    assert last_call[1][0] == "BJS"
+    assert last_call[1][1] == "SHA"

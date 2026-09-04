@@ -242,6 +242,24 @@ class PlanGenerator:
                 "date": return_date,
             }
 
+            # 修 #4b：多机场 UX —— 用户口语指定具体机场时，透传 from_airport / to_airport
+            # 覆盖默认城市码搜索（仅 flight 段有效；train 不接受机场码）。
+            # TripSim 已支持 airport code 作为 origin/destination。
+            depart_from_airport = extracted.get("from_airport")
+            depart_to_airport = extracted.get("to_airport")
+            return_from_airport = extracted.get("to_airport")
+            return_to_airport = extracted.get("from_airport")
+            if depart_spec["agent_id"] == "flight-agent-v1":
+                if depart_from_airport:
+                    s1_search_params["from_airport"] = depart_from_airport
+                if depart_to_airport:
+                    s1_search_params["to_airport"] = depart_to_airport
+            if return_spec["agent_id"] == "flight-agent-v1":
+                if return_from_airport:
+                    s3_search_params["from_airport"] = return_from_airport
+                if return_to_airport:
+                    s3_search_params["to_airport"] = return_to_airport
+
             # product_id 字段：flight 调 flight_id，train 调 train_id（按 transport 切换）
             depart_id_field = depart_spec["from_key"].replace("from_", "") + "_id"  # from_city→city_id 不对，特殊处理
             depart_id_field = "flight_id" if depart_spec["agent_id"] == "flight-agent-v1" else "train_id"

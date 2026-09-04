@@ -45,10 +45,17 @@ class FlightService:
         self.client = client or tripsim_client
 
     async def search_flights(self, params: dict) -> dict:
-        """按起降地/日期搜索航班（参数来源：from_city→origin、to_city→destination、date→departure_date）。"""
+        """按起降地/日期搜索航班（参数来源：from_city→origin、to_city→destination、date→departure_date）。
+
+        修 #4b：支持 from_airport / to_airport 覆盖默认城市码搜索。
+        用户口语指定具体机场时（如「从首都机场出发」「到虹桥」），TripSim 接受 airport code
+        作为 origin/destination；该覆盖让用户在多机场城市里精确定位。
+        """
         logger.info(f"search_flights: {params}")
-        origin = normalize_city_code(params.get("from_city"))
-        destination = normalize_city_code(params.get("to_city"))
+        # 优先级：from_airport/to_airport（具体机场）> from_city/to_city（城市码）
+        # TripSim 已支持 airport code 作为 origin/destination，故无需 normalize_city_code。
+        origin = params.get("from_airport") or normalize_city_code(params.get("from_city"))
+        destination = params.get("to_airport") or normalize_city_code(params.get("to_city"))
         if origin is None or destination is None:
             return _fail("CITY_NOT_FOUND", "城市无法识别")
         try:
