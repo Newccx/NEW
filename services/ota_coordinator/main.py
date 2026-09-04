@@ -16,6 +16,7 @@
 import asyncio
 import logging
 import os
+import re
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Literal, Optional
 
@@ -130,6 +131,57 @@ class PlanResponse(BaseModel):
 
 # 每个 leg 最多保留多少候选项（避免一次返回太多让前端渲染卡顿）
 _MAX_OPTIONS_PER_LEG = 5
+
+
+class _LegFiller:
+    """plan.steps 缺 leg 字段时的兜底推断器。
+
+    触发场景：planner-agent LLM 没按 prompt 填 `leg`，导致 _aggregate_options 中
+    `s.leg or ""` 全空、read_step_results 被全部跳过、前端看到「无可选方案」。
+
+    兜底策略：
+    1. 从 plan.goal 中提取嵌入的 `[skill: book_xxx]` 标记，定位 capability。
+    2. 按 capability 定义 read step 的 leg 推断顺序：
+       - book_trip：search_flights(去程) → search_hotels(酒店) → search_flights/trains(回程)
+       - book_flight：单腿 search_flights → departure
+       - book_train：单腿 search_trains → departure
+       - book_hotel：单腿 search_hotels → hotel
+    3. 每次 next_leg(action) 按出现顺序返回下一个 leg 名，耗尽返回空串。
+    """
+
+    # capability → (read action 序列, leg 序列)
+    _SEQ: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+        "book_trip":  (("search_flights", "search_hotels", "search_flights"),
+                       ("departure", "hotel", "return")),
+        "book_trip_return_train": (
+            # 兼容性：若 depart_transport=flight + return_transport=train，s3 是 search_trains
+            ("search_flights", "search_hotels", "search_trains"),
+            ("departure", "hotel", "return"),
+        ),
+        "book_flight": (("search_flights",), ("departure",)),
+        "book_train":  (("search_trains",),  ("departure",)),
+        "book_hotel":  (("search_hotels",),  ("hotel",)),
+    }
+
+    def __init__(self, goal: str):
+        # 从 goal 嵌入的 [skill: book_xxx] 标记里提取 capability；找不到默认 book_trip
+        m = re.search(r"\[skill:\s*([a-z_]+)\]", goal or "")
+        cap = (m.group(1) if m else "book_trip")
+        # 兼容旧版本（plan_generator 早期用的是 book_trip）；保持向后兼容
+        actions, legs = self._SEQ.get(cap, self._SEQ["book_trip"])
+        self._actions = actions
+        self._legs = legs
+        self._idx = 0
+
+    def next_leg(self, action: str) -> str:
+        """返回当前 step 应有的 leg 名；耗尽或未匹配返回空串。"""
+        if self._idx >= len(self._actions):
+            return ""
+        if action == self._actions[self._idx]:
+            leg = self._legs[self._idx]
+            self._idx += 1
+            return leg
+        return ""
 
 
 def _summarize_leg(leg_name: str, item_count: int) -> str:
@@ -282,6 +334,10 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
     返回 (options, leg_summaries)：
     - options: 扁平候选项列表，每项含 option_id/leg/item_type/summary/raw
     - leg_summaries: 每个 leg 一行摘要（按 plan.steps 中 leg 出现顺序）
+
+    兜底：当 plan.steps[i].leg 缺失时（如 LLM 未按 prompt 填 leg），
+    按 capability + action 顺序推断 leg 名，避免 read_step_results 被全部跳过、
+    前端拿到空 options 显示「无可选方案」。
     """
     options: list[dict] = []
     legs_order: list[str] = []
@@ -295,6 +351,19 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
     step_meta: dict[str, tuple[str, str]] = {
         s.id: ((s.leg or ""), s.action) for s in plan.steps
     }
+
+    # 兜底：plan.steps[i].leg 为空时，按 capability + action 顺序推断 leg 名。
+    # 解析 plan.goal 中嵌入的 [skill: book_xxx] 标记（ota-coordinator chat/plan 端点构造）。
+    # LEG_ORDER_BY_CAPABILITY 定义各 capability 下 read step 的 leg 推断顺序：
+    # - book_trip：search_flights(去程) + search_hotels(酒店) + search_flights/trains(回程)
+    # - book_flight / book_train：单腿 search
+    # - book_hotel：单腿 search_hotels
+    leg_filler = _LegFiller(plan.goal or "")
+    for s in plan.steps:
+        if s.mode == "read" and not s.leg:
+            inferred = leg_filler.next_leg(s.action)
+            if inferred:
+                step_meta[s.id] = (inferred, s.action)
 
     for r in read_step_results:
         leg, action = step_meta.get(r.step_id, ("", ""))

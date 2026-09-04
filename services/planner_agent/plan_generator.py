@@ -221,7 +221,10 @@ class PlanGenerator:
             extracted.get("return_transport", "flight"), TRANSPORT_SPEC["flight"]
         )
 
-        is_trip = any(k in lower for k in ["出差", "行程", "差旅", "商务出行"])
+        # book_trip 触发关键词：除"出差/行程/差旅/商务出行"外，覆盖口语化表达
+        # 「出发」「目的地」「返程」「去」「回」——用户常直接说"北京出发，目的地是上海，
+        # 9月5日去，9月8日回"，无"出差/行程"字眼也能命中 book_trip 模板。
+        is_trip = any(k in lower for k in ["出差", "行程", "差旅", "商务出行", "出发", "目的地", "返程"])
         if is_trip:
             # 构造 leg 搜索 step（按 transport 选 flight vs train）
             from_city = extracted.get("from_city", "TODO")

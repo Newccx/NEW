@@ -5,6 +5,9 @@
 2. action 在目标 agent 的 AgentCard.capabilities 中登记
 3. 必填参数齐全（capability.required_params ⊆ params）
 4. 依赖关系合法（after 引用的 ID 都在 steps 中，无循环依赖）
+5. leg 字段提示：OTA 行程相关 step（search_flights/search_hotels/search_trains）
+   缺失 leg 时记录 warning，便于后续优化 LLM prompt；不阻断校验（ota-coordinator
+   的 _aggregate_options 已有兜底逻辑）。
 
 校验失败抛出 PlanValidationError（含失败步骤 ID + 原因）。
 """
@@ -136,6 +139,17 @@ class PlanValidator:
                     step_id=step.id,
                     extra={"missing_dep": dep},
                 )
+
+        # 3.7 OTA leg 提示：read 步骤缺失 leg 时记录 warning（不阻断）
+        # ota-coordinator _aggregate_options 已有兜底（按 action 顺序推断 leg），
+        # 但缺 leg 会让前端看不到"该段暂无方案"提示，故此处给出 warning 提醒优化 prompt。
+        _OTA_READ_ACTIONS = {"search_flights", "search_hotels", "search_trains"}
+        if step.mode == "read" and step.action in _OTA_READ_ACTIONS and not step.leg:
+            logger.warning(
+                "OTA read step 缺 leg 字段（不影响执行，ota-coordinator 兜底推断）: "
+                "step_id=%s action=%s agent_id=%s",
+                step.id, step.action, step.agent_id,
+            )
 
     def _check_cycles(self, adjacency: dict[str, list[str]]) -> None:
         """DFS 检测循环依赖。"""
