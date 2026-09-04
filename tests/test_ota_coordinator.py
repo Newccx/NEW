@@ -818,6 +818,115 @@ class TestAggregateOptions:
         assert leg_summaries[0]["status"] == "empty"
         assert "无" in leg_summaries[0]["summary"] or "0" in leg_summaries[0]["summary"]
 
+    def test_flight_item_summary_includes_date_and_airport(self):
+        """修 #4a：option summary 必须包含日期 + 机场名（区分 PEK/PKX、SHA/PVG）。
+
+        用户反馈：「机票展示的信息不全，没有显示具体的日期，没有显示具体的机场」。
+        TripSim 已返回 departure_airport / departure_airport_name 等字段，
+        但 _flight_item_to_option 之前只输出「HO5984 吉祥航空 08:00-10:37 ¥2327」，
+        用户看不出日期也看不出是哪个机场起飞。
+        """
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        flights = [{
+            "flight_id": 841, "flight_no": "ZH8198", "airline_name": "深圳航空",
+            "departure_airport": "PEK", "departure_city_name": "北京",
+            "departure_airport_name": "北京首都国际机场",
+            "arrival_airport": "SHA", "arrival_city_name": "上海",
+            "arrival_airport_name": "上海虹桥国际机场",
+            "departure_time": "2026-09-04T08:00:00", "arrival_time": "2026-09-04T10:27:00",
+            "min_price": 2055.0,
+        }]
+        r = self._stub_step_result("s1", flights)
+        options, _ = _aggregate_options(plan, [r])
+        assert len(options) == 1
+        summary = options[0]["summary"]
+        # 必须含日期（9/4 或 09/04）
+        assert "9/4" in summary or "09/04" in summary
+        # 必须含出发机场
+        assert "PEK" in summary or "首都" in summary
+        # 必须含到达机场
+        assert "SHA" in summary or "虹桥" in summary
+        # 必须含航班号 + 价格
+        assert "ZH8198" in summary
+        assert "¥2055" in summary
+        # 必须含时间（08:00-10:27）
+        assert "08:00" in summary
+        assert "10:27" in summary
+
+    def test_leg_summaries_multi_airports_when_city_has_multiple(self):
+        """修 #4a：当某 leg 跨越的城市有多个机场时，leg_summary 必须带 multi_airports 列表。
+
+        例：北京（PEK + PKX）和上海（SHA + PVG）各有两个机场。
+        用户说「如果一个城市有多个机场我怎么选择」—— 选项里 mixed airports，
+        前端需要拿到 multi_airports 列表渲染「机场切换」tab 让用户筛选。
+
+        TripSim 契约：search_flights 只返回 city_name（"北京"）不返回 city_code（"BJS"），
+        所以聚合 key 用 city_name；airport_code 才是稳定标识（PEK/PKX/SHA/PVG）。
+        """
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        flights = [
+            {"flight_id": 841, "flight_no": "ZH8198", "airline_name": "深圳航空",
+             "departure_airport": "PEK", "departure_city_name": "北京",
+             "departure_airport_name": "北京首都国际机场",
+             "arrival_airport": "SHA", "arrival_city_name": "上海",
+             "arrival_airport_name": "上海虹桥国际机场",
+             "departure_time": "2026-09-04T08:00:00", "arrival_time": "2026-09-04T10:27:00",
+             "min_price": 2055.0},
+            {"flight_id": 842, "flight_no": "MU5102", "airline_name": "东方航空",
+             "departure_airport": "PKX", "departure_city_name": "北京",
+             "departure_airport_name": "北京大兴国际机场",
+             "arrival_airport": "PVG", "arrival_city_name": "上海",
+             "arrival_airport_name": "上海浦东国际机场",
+             "departure_time": "2026-09-04T09:30:00", "arrival_time": "2026-09-04T11:50:00",
+             "min_price": 1899.0},
+        ]
+        r = self._stub_step_result("s1", flights)
+        _, leg_summaries = _aggregate_options(plan, [r])
+        assert len(leg_summaries) == 1
+        ls = leg_summaries[0]
+        assert ls["leg"] == "departure"
+        assert ls["status"] == "ok"
+        # multi_airports 必须含北京（含 PEK + PKX）和上海（含 SHA + PVG）两组
+        assert "multi_airports" in ls
+        ma = ls["multi_airports"]
+        bj = next((c for c in ma if c["city_name"] == "北京"), None)
+        sh = next((c for c in ma if c["city_name"] == "上海"), None)
+        assert bj is not None
+        assert sh is not None
+        assert {a["code"] for a in bj["airports"]} == {"PEK", "PKX"}
+        assert {a["code"] for a in sh["airports"]} == {"SHA", "PVG"}
+        # airports 项必须含 name 字段（前端渲染完整机场名）
+        bj_codes = {a["code"]: a["name"] for a in bj["airports"]}
+        assert bj_codes["PEK"] == "北京首都国际机场"
+        assert bj_codes["PKX"] == "北京大兴国际机场"
+
+    def test_leg_summaries_omits_multi_airports_when_single_airport(self):
+        """修 #4a：当某 leg 跨越的城市都只有单一机场时，不填 multi_airports。"""
+        from services.ota_coordinator.main import _aggregate_options
+        plan = self._plan_with_legs([
+            {"id": "s1", "agent_id": "flight-agent-v1", "action": "search_flights", "leg": "departure"},
+        ])
+        flights = [{
+            "flight_id": 841, "flight_no": "ZH8198", "airline_name": "深圳航空",
+            "departure_airport": "PEK", "departure_city_name": "北京",
+            "departure_airport_name": "北京首都国际机场",
+            "arrival_airport": "CTU", "arrival_city_name": "成都",
+            "arrival_airport_name": "成都双流国际机场",
+            "departure_time": "2026-09-04T08:00:00", "arrival_time": "2026-09-04T11:00:00",
+            "min_price": 1500.0,
+        }]
+        r = self._stub_step_result("s1", flights)
+        _, leg_summaries = _aggregate_options(plan, [r])
+        ls = leg_summaries[0]
+        # 单机场城市：multi_airports 空 list（前端据此判断是否渲染切换 tab）
+        assert ls.get("multi_airports") == []
+
     def test_failed_step_skipped(self):
         """read 步骤 status != completed 时跳过（避免把错误响应当候选项）"""
         from services.ota_coordinator.main import _aggregate_options

@@ -149,26 +149,81 @@ def _summarize_empty_leg(leg_name: str) -> str:
 
 
 def _flight_item_to_option(leg: str, item: dict, idx: int) -> dict:
-    """把 TripSim search_flights 返回的 item 转成 option dict。"""
+    """把 TripSim search_flights 返回的 item 转成 option dict。
+
+    修 #4a：summary 增强包含日期 + 起降机场 code（如 PEK/SHA），让用户一眼分辨
+    PEK vs PKX、SHA vs PVG。完整机场名（"北京首都国际机场"等）保留在 raw 字段，
+    前端按需展示。date_short 形如 "09/04"。
+    """
     flight_id = item.get("flight_id")
     flight_no = item.get("flight_no", "")
     airline = item.get("airline_name", "")
     dep_time = item.get("departure_time", "")
     arr_time = item.get("arrival_time", "")
     price = item.get("min_price")
-    # dep_time 形如 "2026-09-01T08:00:00"，截短为 "08:00"
+    # dep_time 形如 "2026-09-01T08:00:00"，拆出日期（MM/DD）和时间（HH:MM）
+    date_short = dep_time.split("T")[0][5:].replace("-", "/") if "T" in dep_time else ""
     dep_short = dep_time.split("T")[1][:5] if "T" in dep_time else dep_time
     arr_short = arr_time.split("T")[1][:5] if "T" in arr_time else arr_time
-    summary = f"{flight_no} {airline} {dep_short}-{arr_short} ¥{price}" if price else f"{flight_no} {airline} {dep_short}-{arr_short}"
+    dep_ap = item.get("departure_airport", "")
+    arr_ap = item.get("arrival_airport", "")
+    # summary: ZH8198 深圳航空 09/04 PEK→SHA 08:00-10:37 ¥2055
+    parts: list[str] = [flight_no, airline]
+    if date_short:
+        parts.append(date_short)
+    if dep_ap and arr_ap:
+        parts.append(f"{dep_ap}→{arr_ap}")
+    parts.append(f"{dep_short}-{arr_short}")
+    if price is not None:
+        parts.append(f"¥{price}")
+    summary = " ".join(parts)
     return {
         "option_id": f"{leg}:flight:{flight_id}",
         "leg": leg,
         "item_type": "flight",
         "summary": summary,
         "flight_id": flight_id,
+        "departure_airport": dep_ap,
+        "arrival_airport": arr_ap,
         "price": price,
         "raw": item,
     }
+
+
+def _detect_multi_airports(items: list[dict]) -> list[dict]:
+    """修 #4a：检测 items 里出现的多机场城市。
+
+    TripSim 只返回 city_name（"北京"）不返回 city_code（"BJS"），
+    所以按 city_name 聚合：同一 city_name 下出现 ≥2 个 airport_code 时
+    算多机场（如"北京"下有 PEK + PKX）。
+
+    Args:
+        items: TripSim search_flights 返回的航班 items。
+
+    Returns:
+        多机场城市列表，每项含 city_name + airports：[{"code", "name"}]。
+        无多机场时返回空列表（不是 None）。
+    """
+    if not items:
+        return []
+    by_city: dict[str, dict] = {}
+    for it in items:
+        for prefix in ("departure", "arrival"):
+            city_name = it.get(f"{prefix}_city_name", "")
+            ap_code = it.get(f"{prefix}_airport", "")
+            ap_name = it.get(f"{prefix}_airport_name", "")
+            if not city_name or not ap_code:
+                continue
+            if city_name not in by_city:
+                by_city[city_name] = {"city_name": city_name, "airports": {}}
+            if ap_code not in by_city[city_name]["airports"]:
+                by_city[city_name]["airports"][ap_code] = ap_name
+    return [
+        {"city_name": c["city_name"], "airports": [
+            {"code": code, "name": name} for code, name in c["airports"].items()
+        ]}
+        for c in by_city.values() if len(c["airports"]) > 1
+    ]
 
 
 def _train_item_to_option(leg: str, item: dict, idx: int) -> dict:
@@ -232,6 +287,9 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
     legs_order: list[str] = []
     legs_count: dict[str, int] = {}
     legs_empty: dict[str, bool] = {}
+    # 修 #4a：记录每个 leg 的所有 items（仅 completed 且 items 非空），
+    # 用于 leg_summary 末尾检测 multi_airports（同一 city 下出现 ≥2 个 airport）
+    legs_items: dict[str, list[dict]] = {}
 
     # 用 step_id 索引 → step.leg + step.action（StepResult 不含 action，需回查 plan）
     step_meta: dict[str, tuple[str, str]] = {
@@ -261,6 +319,9 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
 
         legs_empty[leg] = False
         legs_count[leg] = legs_count.get(leg, 0) + len(items[:_MAX_OPTIONS_PER_LEG])
+        # 修 #4a：仅 flight leg 收集 items 用于 multi_airport 检测
+        if action == "search_flights":
+            legs_items.setdefault(leg, []).extend(items)
 
         # 决定 item 转换器（按 A2A action 分派）
         if action == "search_flights":
@@ -284,12 +345,16 @@ def _aggregate_options(plan: Plan, read_step_results: list[dict]) -> tuple[list[
                 "leg": leg,
                 "summary": _summarize_empty_leg(leg),
                 "status": "empty",
+                # 修 #4a：空 leg 也填 multi_airports（保持字段一致），前端按 status 决定是否渲染
+                "multi_airports": [],
             })
         else:
             leg_summaries.append({
                 "leg": leg,
                 "summary": _summarize_leg(leg, legs_count.get(leg, 0)),
                 "status": "ok",
+                # 修 #4a：仅 flight leg 有 multi_airports（hotel/train 永远是空 list）
+                "multi_airports": _detect_multi_airports(legs_items.get(leg, [])),
             })
     return options, leg_summaries
 

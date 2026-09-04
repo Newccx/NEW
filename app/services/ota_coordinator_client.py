@@ -570,13 +570,22 @@ def _format_message(step_results: list, overall: str) -> str:
 
 
 def _format_items(items: list) -> str:
-    """根据 items 字段类型格式化航班 / 车次 / 酒店列表。"""
+    """根据 items 字段类型格式化航班 / 车次 / 酒店列表。
+
+    修 #4a：航班行追加日期（MM/DD）让用户能区分不同日期的航班；
+    airport code 仍保留（PEK→SHA），完整机场名（如「首都」「虹桥」）保留在 raw 字段，
+    前端按需展示。当前文本宽度有限，不嵌入完整机场名避免行过长。
+    """
     first = items[0] or {}
     if "flight_no" in first:
         lines = ["为您找到以下航班："]
         for it in items:
+            dep_time = it.get("departure_time", "")
+            date_short = dep_time.split("T")[0][5:].replace("-", "/") if "T" in dep_time else ""
+            date_segment = f" {date_short}" if date_short else ""
             lines.append(
-                f"- {it.get('flight_no')} {it.get('airline_name', '')} "
+                f"- {it.get('flight_no')} {it.get('airline_name', '')}"
+                f"{date_segment} "
                 f"{it.get('departure_airport', '')}→{it.get('arrival_airport', '')} "
                 f"{_short_time(it.get('departure_time'))}-{_short_time(it.get('arrival_time'))} "
                 f"¥{it.get('min_price', '')}"

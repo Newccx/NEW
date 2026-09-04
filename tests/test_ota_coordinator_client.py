@@ -273,6 +273,32 @@ class TestFormatMessage:
         assert "08:00-10:37" in msg
         assert "¥2327" in msg
 
+    def test_format_flight_items_with_airport_name_and_date(self):
+        """修 #4a：message 兜底路径也要显示机场名 + 日期，让用户能分辨 PEK/PKX。"""
+        step_results = [{
+            "step_id": "s1", "status": "completed",
+            "data": {"ok": True, "data": {"items": [{
+                "flight_no": "ZH8198", "airline_name": "深圳航空",
+                "departure_airport": "PEK",
+                "departure_airport_name": "北京首都国际机场",
+                "departure_city_name": "北京",
+                "arrival_airport": "SHA",
+                "arrival_airport_name": "上海虹桥国际机场",
+                "arrival_city_name": "上海",
+                "departure_time": "2026-09-04T08:00:00", "arrival_time": "2026-09-04T10:27:00",
+                "min_price": 2055.0,
+            }]}},
+        }]
+        msg = _format_message(step_results, "completed")
+        # 必须含日期
+        assert "9/4" in msg or "09/04" in msg
+        # 必须含机场名或 airport code
+        assert "PEK" in msg or "首都" in msg
+        assert "SHA" in msg or "虹桥" in msg
+        # 必须含时间 + 价格
+        assert "08:00-10:27" in msg
+        assert "¥2055" in msg
+
     def test_format_train_items(self):
         step_results = [{
             "step_id": "s1", "status": "completed",
